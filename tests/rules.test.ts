@@ -25,7 +25,7 @@ import { applyLines, describeTool, emptyState, modelName, readTranscript, userTe
 import { verdictFor, worksIn, type WorktreeFacts } from "../server/worktrees.ts";
 import { claudeCommand, isEffort, isMode, isModel, modeName, modelAlias } from "../shared/claude.ts";
 import { movedFolder, wallDrop } from "../shared/folders.ts";
-import { closedSummary, liveMarks } from "../shared/marks.ts";
+import { closedSummary, liveMarks, rangeMarks } from "../shared/marks.ts";
 import { localDate, newsDue, parseNews, sourceOf } from "../shared/news.ts";
 import { isIdeId, openTarget, targetName } from "../shared/ides.ts";
 import { commandOf, KEY_GROUPS, KEYS, sessionKeyOf } from "../web/src/lib/keys.ts";
@@ -999,6 +999,20 @@ describe("closing marked sessions", () => {
   it("keeps the marks on sessions still running, in the list's order", () => {
     expect(liveMarks([30, 10, 99], [10, 20, 30])).toEqual([10, 30]);
     expect(liveMarks([], [10, 20])).toEqual([]);
+  });
+  it("marks from the anchor to a ⇧-click, either way round, and moves the far end on the next one", () => {
+    const order = [1, 2, 3, 4, 5, 6];
+    const first = rangeMarks(order, [2], [], 2, 4);
+    expect(first).toEqual({ marked: [2, 3, 4], span: [2, 3, 4] });
+    expect(rangeMarks(order, [4], [], 4, 2).marked.sort()).toEqual([2, 3, 4]);
+    // A second ⇧-click replaces the stretch; a mark made by itself stays.
+    const second = rangeMarks(order, [6, ...first.marked], first.span, 2, 3);
+    expect(second.marked.sort()).toEqual([2, 3, 6]);
+    expect(rangeMarks(order, [6], [], 2, 1).marked.sort()).toEqual([1, 2, 6]);
+  });
+  it("marks the clicked one alone when no anchor is on show", () => {
+    expect(rangeMarks([1, 2, 3], [], [], null, 3)).toEqual({ marked: [3], span: [3] });
+    expect(rangeMarks([1, 2, 3], [1], [], 99, 3).marked).toEqual([1, 3]);
   });
   it("says how many closed, and the first that did not", () => {
     expect(closedSummary(1, [])).toBe("Closed 1 session");

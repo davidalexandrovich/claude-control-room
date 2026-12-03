@@ -278,7 +278,7 @@ The **×** on a tile asks two things:
 - ☑ **Close the session and release its claims.** On by default.
 - ☐ **Delete the worktree.** Off by default. Next to it, you get advice: *Safe to delete*, *Probably safe*, *Keep it for now*, or *In use*. To delete work that is not saved, you must tick one more box.
 
-To close several at once, click each one's number box, or `⌘`-click it. Then press **Close** in the bar above the sessions.
+To close several at once, click each one's number box, or `⌘`-click it. `⇧`-click marks every session from the last one you marked to that one, as in a list of files. Then press **Close** in the bar above the sessions.
 They close one by one, each with its claims released. Their worktrees stay. `Esc` clears the marks.
 
 **Worktree cleanup** (This Mac → Clean up) checks every worktree of a repo for uncommitted changes, unpushed commits, open pull requests and live sessions.

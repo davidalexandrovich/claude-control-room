@@ -6,7 +6,7 @@ import { useDragOrder } from "../lib/dragOrder.ts";
 import { useFolderDrag } from "../lib/folderDrag.ts";
 import { duration } from "../lib/format.ts";
 import { dragFrom, keepSizes, setFocusListWidth } from "../lib/resize.ts";
-import { isShell, needsYou, openMenu, setState, toggleMark, useStore } from "../store.ts";
+import { isShell, markClick, needsYou, openMenu, setState, useStore } from "../store.ts";
 import { FolderHead } from "./Folders.tsx";
 import { MarkKey } from "./Marks.tsx";
 import { StatusOrb, useNow } from "./Primitives.tsx";
@@ -88,7 +88,7 @@ export function FocusView({ sessions }: { sessions: Session[] }) {
                   key={s.sessionId}
                   type="button"
                   className={`focus-row st-${s.activity.kind} ${isShell(s) ? "is-terminal" : ""} ${current?.pid === s.pid ? "is-on" : ""} ${menuPid === s.pid ? "has-menu" : ""} ${marked.includes(s.pid) ? "is-marked" : ""}`}
-                  onClick={(e) => (e.metaKey ? toggleMark(s.pid) : setState({ selected: s.pid }))}
+                  onClick={(e) => void (markClick(e, s.pid) || setState({ selected: s.pid, markAnchor: null }))}
                   onContextMenu={(e) => openMenu(e, s.pid)}
                   data-pid={s.pid}
                   draggable

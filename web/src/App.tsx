@@ -151,7 +151,7 @@ function useKeyboard(visible: Session[]) {
         if (st.closingMarked) return;
         // Focus shows no details panel, so there Esc goes on to the marks.
         const details = st.drawer !== null && st.snapshot?.settings.layout !== "focus";
-        setState(st.closing ? { closing: null } : st.panel ? { panel: null } : !details && st.marked.length ? { marked: [] } : { drawer: null });
+        setState(st.closing ? { closing: null } : st.panel ? { panel: null } : !details && st.marked.length ? { marked: [], markAnchor: null, markSpan: [] } : { drawer: null });
         return;
       }
       if (!document.hasFocus() || Date.now() - focusedAt < 900) return;

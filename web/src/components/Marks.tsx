@@ -1,4 +1,4 @@
-// Close several sessions at once: tick each one's number box (or ⌘-click it), then Close in the bar above the sessions.
+// Close several sessions at once: tick each one's number box (or ⌘-click it; ⇧-click marks a stretch), then Close in the bar above the sessions.
 // It closes them one after another, as the × would with its first box only: claims released, worktrees kept.
 import { Bot, Check, SquareTerminal, Trash2 } from "lucide-react";
 import { motion } from "motion/react";
@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { closedSummary, liveMarks } from "../../../shared/marks.ts";
 import type { ActionResult, Session } from "../../../shared/types.ts";
 import { plural } from "../lib/format.ts";
-import { api, getState, needsYou, setState, toast, toggleMark, useStore } from "../store.ts";
+import { api, clearMarks, getState, markTo, needsYou, setState, toast, toggleMark, useStore } from "../store.ts";
 import { Spinner, StatusOrb } from "./Primitives.tsx";
 
 /** A tile's or a row's number box, which a click ticks. `tip`: what the number does, if it has one. */
@@ -18,10 +18,11 @@ export function MarkKey({ s, label, tip }: { s: Session; label: string; tip?: st
       role="checkbox"
       aria-checked={on}
       aria-label={`Mark ${s.name}`}
-      data-tip={on ? "Marked · click to unmark" : `${tip ? `${tip} · c` : "C"}lick to mark it, to close several at once`}
+      data-tip={on ? "Marked · click to unmark" : `${tip ? `${tip} · c` : "C"}lick to mark it, to close several at once · ⇧-click marks all up to it`}
       onClick={(e) => {
         e.stopPropagation();
-        toggleMark(s.pid);
+        if (e.shiftKey) markTo(s.pid);
+        else toggleMark(s.pid);
       }}
     >
       {on ? <Check size={12} strokeWidth={3} /> : label}
@@ -44,7 +45,7 @@ export function MarkBar({ count }: { count: number }) {
       <button type="button" className="btn btn-sm btn-danger" onClick={() => setState({ closingMarked: true })}>
         <Trash2 size={13} /> Close {count}…
       </button>
-      <button type="button" className="btn btn-sm btn-ghost" data-tip="Esc" onClick={() => setState({ marked: [] })}>
+      <button type="button" className="btn btn-sm btn-ghost" data-tip="Esc" onClick={clearMarks}>
         Clear
       </button>
     </div>

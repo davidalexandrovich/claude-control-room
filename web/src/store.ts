@@ -2,6 +2,7 @@ import { type MouseEvent, useSyncExternalStore } from "react";
 import { hostedName } from "../../shared/hosted.ts";
 import { ideName, openTarget, targetName } from "../../shared/ides.ts";
 import type { ActionResult, SavedPrompt, Session, Snapshot, StatusKind } from "../../shared/types.ts";
+import { rangeMarks } from "../../shared/marks.ts";
 import { CARDS } from "./lib/cards.ts";
 
 export type Filter = "all" | "attention" | "working" | "idle" | "inactive";
@@ -20,6 +21,8 @@ export interface State {
   drawer: number | null; // pid shown in the detail drawer
   closing: number | null; // pid in the close dialog
   marked: number[]; // pids ticked in their number box, to close together
+  markAnchor: number | null; // pid a ⇧-click marks from: the one last marked or unmarked by itself
+  markSpan: number[]; // pids the last ⇧-click marked, which the next one replaces
   closingMarked: boolean; // the dialog that closes the marked sessions
   panel: Panel;
   filter: Filter;
@@ -78,6 +81,8 @@ let state: State = {
   drawer: null,
   closing: null,
   marked: [],
+  markAnchor: null,
+  markSpan: [],
   closingMarked: false,
   panel: null,
   filter: stored<Filter>("cr.filter", "all"),
@@ -126,7 +131,33 @@ export function useStore<T>(select: (s: State) => T): T {
 
 /** Ticks or unticks a session, to close it with the others ticked. */
 export function toggleMark(pid: number): void {
-  setState((st) => ({ marked: st.marked.includes(pid) ? st.marked.filter((p) => p !== pid) : [...st.marked, pid] }));
+  setState((st) => ({ marked: st.marked.includes(pid) ? st.marked.filter((p) => p !== pid) : [...st.marked, pid], markAnchor: pid, markSpan: [] }));
+}
+
+/**
+ * Marks every session from the last one marked (else the selected one) to this one, as ⇧-click does in a list of
+ * files. The order is the one on show, so a session the filter or a shut folder hides is left out.
+ */
+export function markTo(pid: number): void {
+  const order = [...document.querySelectorAll<HTMLElement>(".wall-area [data-pid]")].map((t) => Number(t.dataset.pid));
+  setState((st) => {
+    const anchor = st.markAnchor !== null && order.includes(st.markAnchor) ? st.markAnchor : st.selected;
+    return { ...rangeMarks(order, st.marked, st.markSpan, anchor, pid), markAnchor: order.includes(anchor ?? -1) ? anchor : pid };
+  });
+  // A ⇧-click also selects the text between two clicks.
+  window.getSelection()?.removeAllRanges();
+}
+
+/** A click on a session that marks instead of opening it: ⇧-click a stretch, ⌘-click one. False for a plain click. */
+export function markClick(e: MouseEvent, pid: number): boolean {
+  if (e.shiftKey) markTo(pid);
+  else if (e.metaKey) toggleMark(pid);
+  else return false;
+  return true;
+}
+
+export function clearMarks(): void {
+  setState({ marked: [], markAnchor: null, markSpan: [] });
 }
 
 /** Where "Open in …" takes this session, by name: "PyCharm", "VS Code" or "Terminal". The server decides the same way. */

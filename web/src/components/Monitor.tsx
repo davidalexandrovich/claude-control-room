@@ -21,7 +21,7 @@ import { type MouseEvent, useRef, useState } from "react";
 import type { PullRequest, Session } from "../../../shared/types.ts";
 import { duration } from "../lib/format.ts";
 import { popoutSession } from "../lib/native.ts";
-import { act, api, openMenu, openSession, setState, toggleMark, useOpenName, useStore } from "../store.ts";
+import { act, api, markClick, openMenu, openSession, setState, useOpenName, useStore } from "../store.ts";
 import { withKey } from "../lib/keys.ts";
 import { FolderChip } from "./Folders.tsx";
 import { MarkKey } from "./Marks.tsx";
@@ -331,7 +331,7 @@ export function Monitor({ s, index, selected, first }: { s: Session; index: numb
       exit={{ opacity: 0, scale: 0.97 }}
       transition={{ type: "spring", stiffness: 420, damping: 38, mass: 0.8 }}
       className={`monitor st-${a.kind} ${selected ? "is-selected" : ""} ${a.askedYou ? "asked-you" : ""} ${menuOn ? "has-menu" : ""} ${marked ? "is-marked" : ""}`}
-      onClick={(e) => (e.metaKey ? toggleMark(s.pid) : setState({ drawer: s.pid, selected: s.pid }))}
+      onClick={(e) => void (markClick(e, s.pid) || setState({ drawer: s.pid, selected: s.pid, markAnchor: null }))}
       onContextMenu={(e) => openMenu(e, s.pid)}
       data-pid={s.pid}
       draggable
