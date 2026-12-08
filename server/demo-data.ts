@@ -34,6 +34,7 @@ interface Seed {
   remote?: boolean; // on Remote Control, so it is in the Claude app too
   personal?: boolean; // on the second Claude account
   folder?: string; // one of DEMO_FOLDERS
+  coordinates?: string; // the folder it runs as a project's coordinator
   model: string;
   effort: string;
   context: number;
@@ -51,7 +52,7 @@ const QUESTION = {
   ],
 };
 
-// The first eight make the default demo; the last four join them on the big wall.
+// The first eight make the default demo; the rest join them on the big wall.
 const SEEDS: Seed[] = [
   {
     pid: 48211,
@@ -334,6 +335,28 @@ const SEEDS: Seed[] = [
     context: 41,
     cost: 0.88,
   },
+  {
+    pid: 47012,
+    name: "Bug sweep",
+    folder: "Bugs",
+    coordinates: "Bugs",
+    repo: "storefront",
+    branch: "main",
+    started: 45,
+    status: "done",
+    since: 2,
+    headline: "Runs the Bugs folder: one session per bug, each on its own branch.",
+    now: "The checkout fix waits for your approval. The login bug thread asked which fix you want.",
+    chat: [
+      ["user", "Fix this week's top bugs. One thread each, and tell me when a PR is ready."],
+      ["tool", "Run a command: Start a thread for the flaky checkout test"],
+      ["assistant", "Two threads run. The checkout one waits for your approval to run the test 20 times."],
+    ],
+    model: "claude-opus-5-5",
+    effort: "high",
+    context: 12,
+    cost: 0.31,
+  },
 ];
 
 export const DEMO_DEFAULT_COUNT = 8;
@@ -409,6 +432,7 @@ function sessionOf(s: Seed, now: number): Session {
     lastUsedAt: Math.max(startedAt, since),
     sortKey: Math.max(startedAt, since),
     folder: s.folder ?? null,
+    coordinates: s.coordinates ?? null,
     activity: deriveActivity(file, transcript, now, INACTIVE_AFTER),
     summary: { headline: s.headline, now: s.now, source: "ai", updatedAt: since },
     firstPrompt: chat[0]?.text ?? null,
@@ -450,6 +474,7 @@ export function demoSnapshot(now: number, count = DEMO_DEFAULT_COUNT): Snapshot 
     at: now,
     sessions,
     folders: DEMO_FOLDERS,
+    coordinated: DEMO_FOLDERS.filter((f) => sessions.some((s) => s.coordinates === f)),
     usage: {
       fiveHour: { usedPercent: 42, resetsAt: now + 134 * MIN },
       sevenDay: { usedPercent: 61, resetsAt: now + 77 * 60 * MIN },

@@ -9,12 +9,13 @@ import { accountFolder, folderSetting, settings } from "./config.ts";
 import { git, listWorktrees } from "./git.ts";
 import { prForBranch, type PrRow } from "./github.ts";
 import { stopConsole } from "./console.ts";
-import { hostedName, hostedSessions, startAgent, startSession, startShell, tmux, tmuxReady } from "./hosted.ts";
+import { hostedName, hostedSessions, type StartOptions, startAgent, startSession, startShell, tmux, tmuxReady } from "./hosted.ts";
 import { agentTool } from "./agents.ts";
 import { chosenIde, openInIde } from "./ide.ts";
 import type { Monitor } from "./monitor.ts";
 import { findTranscript, noteMode, readSessionFiles, type SessionFile } from "./monitor.ts";
-import { addFolder, cleanFolder, folderNames, placeFolder, removeFolder, renameFolder, setFolder, shiftFolder } from "./folders.ts";
+import { addFolder, cleanFolder, coordinatorOf, folderNames, placeFolder, removeFolder, renameFolder, setCoordinator, setFolder, shiftFolder } from "./folders.ts";
+import { coordinatorPrompt, coordinatorTools, threadPrompt, writeThreadScript } from "./projects.ts";
 import { cleanName, saveName } from "./names.ts";
 import { launch, run, sleep } from "./proc.ts";
 import { CLEAR_DRAFT, remoteCommand, remoteRefusal, remoteTitle } from "./remote.ts";
@@ -427,30 +428,101 @@ interface NewSessionBody {
   mode?: unknown;
   account?: unknown; // the config folder of an account in Settings; left out, the usual one
   tool?: unknown; // another coding agent, such as "codex"; left out, Claude Code
+  worktree?: unknown; // a name: Claude Code makes a git worktree and branch of it for the session
+  coordinatorFor?: unknown; // a folder: the session becomes its coordinator (projects.ts)
+  restart?: unknown; // with coordinatorFor: continue the folder's last coordinator instead
+  thread?: unknown; // a folder with a coordinator: the session becomes one of its threads, on the coordinator's account
 }
 
+type Started = ActionResult & { pid?: number; name?: string; note?: string; shortName?: string };
+
 /** Starts Claude Code in Control Room, in a folder of your choice, with an optional first message. */
-export async function newSession(monitor: Monitor, b: NewSessionBody): Promise<ActionResult & { pid?: number; name?: string; note?: string }> {
+export async function newSession(monitor: Monitor, b: NewSessionBody): Promise<Started> {
   const prompt = typeof b.prompt === "string" && b.prompt.trim() ? b.prompt.trim() : null;
   if (b.tool !== undefined && b.tool !== "claude") return newAgentSession(monitor, b.tool, typeof b.cwd === "string" ? b.cwd : "", prompt);
   // Left out, each one is Claude Code's own default.
-  const model = isModel(b.model) ? b.model : null;
-  const effort = isEffort(b.effort) ? b.effort : null;
-  const mode = isMode(b.mode) ? b.mode : null;
+  const o: StartOptions = {
+    cwd: typeof b.cwd === "string" ? b.cwd : "",
+    prompt,
+    model: isModel(b.model) ? b.model : null,
+    effort: isEffort(b.effort) ? b.effort : null,
+    mode: isMode(b.mode) ? b.mode : null,
+    worktree: typeof b.worktree === "string" && b.worktree.trim() ? b.worktree.trim() : null,
+  };
+  if (b.thread !== undefined) return newThread(monitor, b.thread, o);
   // Only an account from Settings: the folder becomes CLAUDE_CONFIG_DIR.
   const account = b.account ? accountByDir(b.account) : null;
   if (b.account && !account) return { ok: false, message: "That account is not in Settings any more." };
-  const r = await startSession({ cwd: typeof b.cwd === "string" ? b.cwd : "", prompt, model, effort, mode, account });
+  if (b.coordinatorFor !== undefined) return newCoordinator(monitor, b.coordinatorFor, { ...o, account }, b.restart === true);
+  return launchClaude(monitor, { ...o, account });
+}
+
+/**
+ * Starts Claude Code in a tmux session here and waits for its session file. `adopt` gets the file once there is one:
+ * at once, or after you answer what Claude Code asks first in the console, such as whether you trust the folder.
+ */
+async function launchClaude(monitor: Monitor, o: StartOptions, adopt?: (f: SessionFile) => Promise<unknown>): Promise<Started> {
+  const r = await startSession(o);
   if (!r.ok || !r.name) return r;
   // Claude Code writes its session file within a second or two; a longer wait means it asks something first.
   const file = await hostedFile(r.name, 5_000);
   if (!file && (await hostedSessions())?.has(r.name) === false) return { ok: false, message: STOPPED_AT_START };
-  if (file && mode) noteMode(file.sessionId, mode);
+  if (!file) {
+    if (adopt) void hostedFile(r.name, 15 * 60_000).then((f) => f && adopt(f).then(() => monitor.fresh())).catch(() => {});
+    return { ok: true, message: "Claude Code asks something first. Answer it in the console.", name: r.name };
+  }
+  if (o.mode) noteMode(file.sessionId, o.mode);
+  await adopt?.(file);
   await monitor.fresh();
-  const note = file ? landedElsewhere(account, file.account, settings().defaultAccountLabel) : null;
-  return file
-    ? { ok: true, message: "Started", pid: file.pid, name: r.name, ...(note ? { note } : {}) }
-    : { ok: true, message: "Claude Code asks something first. Answer it in the console.", name: r.name };
+  const note = landedElsewhere(o.account ?? null, file.account, settings().defaultAccountLabel);
+  return { ok: true, message: "Started", pid: file.pid, name: r.name, ...(file.name ? { shortName: file.name } : {}), ...(note ? { note } : {}) };
+}
+
+function existingFolder(raw: unknown): string | null {
+  return typeof raw === "string" && folderNames().includes(raw) ? raw : null;
+}
+
+/** The folder's coordinator while it runs. */
+function liveCoordinator(monitor: Monitor, folder: string): Session | null {
+  const c = coordinatorOf(folder);
+  return (c && monitor.snapshot?.sessions.find((s) => s.sessionId === c.sessionId)) || null;
+}
+
+/**
+ * Starts a coordinator for a folder, which runs it as a project: in the folder, told how to start threads, and allowed
+ * to run the thread script without asking. `restart` continues the last one, in its folder and on its account.
+ */
+async function newCoordinator(monitor: Monitor, raw: unknown, o: StartOptions, restart: boolean): Promise<Started> {
+  const folder = existingFolder(raw);
+  if (!folder) return { ok: false, message: "That folder is gone." };
+  const live = liveCoordinator(monitor, folder);
+  if (live) return { ok: false, message: `“${folder}” has a coordinator already.`, pid: live.pid };
+  await writeThreadScript();
+  const adopt = async (f: SessionFile) => {
+    await setFolder(f.sessionId, folder);
+    await setCoordinator(folder, { sessionId: f.sessionId, cwd: f.cwd, account: f.account?.dir ?? null });
+  };
+  const lead = { appendSystemPrompt: coordinatorPrompt(folder), allowedTools: coordinatorTools() };
+  if (!restart) return launchClaude(monitor, { ...o, ...lead }, adopt);
+  const was = coordinatorOf(folder);
+  if (!was) return { ok: false, message: `“${folder}” has no coordinator to restart.` };
+  const account = was.account ? accountByDir(was.account) : null;
+  if (was.account && !account) return { ok: false, message: "Its account is not in Settings any more." };
+  return launchClaude(monitor, { cwd: was.cwd, resume: was.sessionId, account, ...lead }, adopt);
+}
+
+/** Starts a thread of a folder's coordinator: in the folder, on the coordinator's account, told whom to report to. */
+async function newThread(monitor: Monitor, raw: unknown, o: StartOptions): Promise<Started> {
+  const folder = existingFolder(raw);
+  if (!folder) return { ok: false, message: `There is no folder “${String(raw)}” in Control Room.` };
+  const lead = liveCoordinator(monitor, folder);
+  if (!lead) return { ok: false, message: `“${folder}” has no coordinator running.` };
+  // The name in its session file is the one SendMessage reaches; a tile's fallback name is not an address.
+  const address = (await readSessionFiles()).find((f) => f.pid === lead.pid)?.name;
+  if (!address) return { ok: false, message: `“${folder}”'s coordinator has no name other sessions can message it by.` };
+  // On its coordinator's account, so the two see the same sessions in ListAgents.
+  const account = lead.account ? accountByDir(lead.account.dir) : null;
+  return launchClaude(monitor, { ...o, account, appendSystemPrompt: threadPrompt(folder, address) }, (f) => setFolder(f.sessionId, folder));
 }
 
 /**

@@ -15,7 +15,7 @@ import { agentActivity, allAgents } from "../shared/agents.ts";
 import { agentChoices } from "./agents.ts";
 import { agentUsages } from "./agent-usage.ts";
 import { byFolder } from "../shared/folders.ts";
-import { folderNames, folderOf, setFolder } from "./folders.ts";
+import { coordinates, coordinatorOf, folderNames, folderOf, moveCoordinator, setFolder } from "./folders.ts";
 import { ideOf, installedIdes, noteConnectedIdes } from "./ide.ts";
 import { HOME, SUMMARIZER_CWD } from "./paths.ts";
 import { powerState } from "./power.ts";
@@ -253,6 +253,7 @@ export class Monitor {
       const was = this.files.get(f.pid)?.sessionId;
       const folder = was && was !== f.sessionId ? folderOf(was) : null;
       if (folder && !folderOf(f.sessionId)) void setFolder(f.sessionId, folder).catch(() => {});
+      if (was && was !== f.sessionId) void moveCoordinator(was, f.sessionId).catch(() => {});
     }
     this.files = new Map(live.map((f) => [f.pid, f]));
     for (const pid of [...this.transcripts.keys()]) if (!this.files.has(pid)) this.transcripts.delete(pid);
@@ -289,6 +290,7 @@ export class Monitor {
       account: currentAccount(),
       otherAccounts,
       folders,
+      coordinated: folders.filter((f) => coordinatorOf(f)),
       power: powerState(),
       setup: {
         statusLine: connection.statusLine,
@@ -441,6 +443,7 @@ export class Monitor {
       lastUsedAt,
       sortKey: sortKey(f.sessionId, lastUsedAt),
       folder: folderOf(f.sessionId),
+      coordinates: coordinates(f.sessionId),
       activity,
       summary,
       firstPrompt: t?.firstPrompt ?? null,
@@ -523,6 +526,7 @@ export class Monitor {
       lastUsedAt,
       sortKey: sortKey(p.name, lastUsedAt),
       folder: folderOf(p.name),
+      coordinates: null,
       activity: {
         kind: command ? "working" : "idle",
         since,
