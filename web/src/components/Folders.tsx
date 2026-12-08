@@ -1,10 +1,10 @@
 // Folders you sort sessions into: a header over each one's rows in the side list, a chip on its first card on the wall,
 // its right-click menu, the side list's menu that makes one, and the Folder row of a session's menu.
-import { ArrowDown, ArrowUp, ChevronRight, Folder, Pencil, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronRight, Folder, Network, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Session } from "../../../shared/types.ts";
-import { editFolder, needsYou, newFolder, setFolder, setState, toggleFolded, useStore } from "../store.ts";
+import { editFolder, needsYou, newFolder, restartCoordinator, setFolder, setState, toggleFolded, useStore } from "../store.ts";
 import { StatusOrb } from "./Primitives.tsx";
 
 const MAX_FOLDER = 40;
@@ -112,6 +112,16 @@ export function FolderChip({ name }: { name: string }) {
   );
 }
 
+/** On a coordinator's card: it runs its folder as a project. */
+export function CoordinatorChip({ folder }: { folder: string }) {
+  return (
+    <span className="chip chip-coordinator" data-tip={`Coordinates “${folder}”: starts a session for each task there and follows them.`}>
+      <Network size={12} />
+      <span className="chip-text">Coordinator</span>
+    </span>
+  );
+}
+
 /** A folder's right-click menu. */
 export function FolderMenu() {
   const at = useStore((st) => st.folderMenu);
@@ -161,6 +171,10 @@ function Menu({ name, x, y, folders }: { name: string; x: number; y: number; fol
     void fn();
   };
   const at = folders.indexOf(name);
+  // The coordinator runs the folder as a project; one that stopped can go on where it left off.
+  const lead = useStore((st) => st.snapshot?.sessions.find((s) => s.coordinates === name) ?? null);
+  const stopped = useStore((st) => !lead && !!st.snapshot?.coordinated.includes(name));
+  const startNew = () => setState({ panel: "new", coordinatorFor: name });
   const item = (icon: React.ReactNode, label: string, onClick: () => void, opts: { danger?: boolean; disabled?: boolean } = {}) => (
     <button type="button" role="menuitem" className={`ctx-item ${opts.danger ? "is-danger" : ""}`} disabled={opts.disabled} onClick={onClick}>
       <span className="ctx-icon">{icon}</span>
@@ -176,6 +190,15 @@ function Menu({ name, x, y, folders }: { name: string; x: number; y: number; fol
         {item(<Pencil size={14} />, "Rename", run(() => setState({ renamingFolder: name })))}
         {item(<ArrowUp size={14} />, "Move up", run(() => editFolder(name, { shift: -1 })), { disabled: at <= 0 })}
         {item(<ArrowDown size={14} />, "Move down", run(() => editFolder(name, { shift: 1 })), { disabled: at >= folders.length - 1 })}
+      </div>
+      <div className="ctx-group">
+        {lead
+          ? item(<Network size={14} />, "Open coordinator", run(() => setState({ drawer: lead.pid, selected: lead.pid })))
+          : stopped
+            ? item(<RotateCcw size={14} />, "Restart coordinator", run(() => restartCoordinator(name)))
+            : item(<Network size={14} />, "Start coordinator…", run(startNew))}
+        {stopped && item(<Network size={14} />, "New coordinator…", run(startNew))}
+        <div className="ctx-note folder-menu-note">A coordinator runs the folder as a project: it starts a session for each task and follows them.</div>
       </div>
       <div className="ctx-group">
         {item(<Trash2 size={14} />, "Remove folder", run(() => editFolder(name, { remove: true })), { danger: true })}

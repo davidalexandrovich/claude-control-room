@@ -3400,6 +3400,9 @@ body.is-resizing .drawer {
 .chip-folder.has-menu {
   background: rgba(255, 255, 255, 0.09);
 }
+.chip-coordinator {
+  color: var(--text);
+}
 
 /* The console's edges and corners: drag them like a window's */
 .console-frame {

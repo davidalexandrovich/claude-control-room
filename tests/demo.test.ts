@@ -7,7 +7,7 @@ import { startDemo, type DemoRunning } from "../server/demo.ts";
 const NOW = 1_800_000_000_000;
 
 describe("demo data", () => {
-  it("shows every status a tile can show, by folder, and in each the one used last first", () => {
+  it("shows every status a tile can show, by folder, and in each its coordinator first, then the one used last", () => {
     const snap = demoSnapshot(NOW, DEMO_MAX_COUNT);
     const kinds = new Set(snap.sessions.map((s) => s.activity.kind));
     for (const kind of ["working", "approval", "question", "background", "idle", "inactive"]) expect(kinds).toContain(kind);
@@ -15,10 +15,15 @@ describe("demo data", () => {
     const folders = [...snap.folders, null];
     expect(snap.sessions.map((s) => s.folder)).toEqual(folders.flatMap((f) => snap.sessions.filter((s) => s.folder === f).map(() => f)));
     for (const f of folders) {
-      const keys = snap.sessions.filter((s) => s.folder === f).map((s) => s.sortKey);
+      const inFolder = snap.sessions.filter((s) => s.folder === f);
+      const lead = (s: (typeof inFolder)[number]) => f !== null && s.coordinates === f;
+      const leads = inFolder.filter(lead).length;
+      expect(inFolder.slice(0, leads).every(lead)).toBe(true);
+      const keys = inFolder.slice(leads).map((s) => s.sortKey);
       expect(keys).toEqual([...keys].sort((a, b) => b - a));
     }
     expect(new Set(snap.sessions.map((s) => s.pid)).size).toBe(snap.sessions.length);
+    expect(snap.sessions.find((s) => s.folder === "Bugs")?.coordinates).toBe("Bugs");
   });
 
   it("uses made-up places only", () => {

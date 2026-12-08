@@ -42,6 +42,7 @@ No more searching through terminal tabs.
 - 🏷️ **The same names as your VS Code tabs.** A tile shows the name of its terminal tab. Rename a session here, and its tab gets the new name too.
 - 🗣️ **Plain-English summaries.** Each session says what it works on in one short sentence. Anyone on the team can read it.
 - 🔀 **Git and GitHub on every tile:** branch, changes, pull request, checks and review.
+- 🧭 **Run a folder as a project.** A coordinator session splits the work into tasks and starts a session for each, on a branch of its own. The sessions report back to it.
 - 📊 **Your Claude usage:** the 5-hour and weekly limits, with their reset times.
 - 🖥️ **Made for many screens.** Put a wall of sessions on any display, or pop one session out to its own window.
 - 🔔 **Alerts with on/off switches:** desktop notifications and a soft chime.
@@ -113,6 +114,15 @@ A session stays in its folder after a restart.
 - **Right-click a header** to rename the folder, move it up or down, or remove it. Removing a folder keeps its sessions.
 - **On the wall:** the tiles keep each folder together. The first tile of each folder shows its name.
   Drag that name left or right to move the whole folder, or right-click it for the folder's menu.
+
+#### Run a folder as a project
+
+Right-click a folder and click **Start coordinator…**. Pick the repo and say what the project is.
+The coordinator splits the work into tasks. For each task it starts a session in the folder, on a git worktree and branch of its own.
+It does not ask you before it starts a session. You still approve each session's own tools, as usual.
+Each session messages the coordinator when it finishes, gets stuck or needs a decision. The coordinator steers them the same way.
+Its tile shows **Coordinator** and comes first in its folder.
+When it has stopped, **Restart coordinator** in the folder's menu continues the same conversation.
 
 ### Answer without leaving
 

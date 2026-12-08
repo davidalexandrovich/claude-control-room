@@ -23,7 +23,7 @@ import { duration } from "../lib/format.ts";
 import { popoutSession } from "../lib/native.ts";
 import { act, api, openMenu, openSession, setState, toggleMark, useOpenName, useStore } from "../store.ts";
 import { withKey } from "../lib/keys.ts";
-import { FolderChip } from "./Folders.tsx";
+import { CoordinatorChip, FolderChip } from "./Folders.tsx";
 import { MarkKey } from "./Marks.tsx";
 import { IconButton, Ring, StatusOrb, useNow } from "./Primitives.tsx";
 import { TuneChips } from "./Tuning.tsx";
@@ -359,6 +359,7 @@ export function Monitor({ s, index, selected, first }: { s: Session; index: numb
 
       <div className="mon-chips">
         {first && s.folder && <FolderChip name={s.folder} />}
+        {s.coordinates && <CoordinatorChip folder={s.coordinates} />}
         <AccountChip s={s} />
         {s.pr && <PrChip pr={s.pr} pid={s.pid} />}
         <StoryChip s={s} />

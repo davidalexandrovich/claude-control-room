@@ -118,6 +118,9 @@ export interface StartOptions {
   effort?: string | null;
   mode?: string | null; // permission mode
   account?: AccountRef | null; // another Claude account: its config folder; the usual one when left out
+  appendSystemPrompt?: string | null; // added to Claude Code's own system prompt, as for a project's coordinator
+  allowedTools?: string[]; // permission rules it needs no approval for
+  worktree?: string | null; // a git worktree of this name for the session, made by Claude Code
   cols?: number;
   rows?: number;
 }
@@ -132,6 +135,9 @@ export function newSessionArgs(name: string, o: StartOptions, shell = process.en
     ...(o.model ? ["--model", o.model] : []),
     ...(o.effort ? ["--effort", o.effort] : []),
     ...(o.mode ? ["--permission-mode", o.mode] : []),
+    ...(o.appendSystemPrompt ? ["--append-system-prompt", o.appendSystemPrompt] : []),
+    ...(o.allowedTools?.length ? ["--allowed-tools", o.allowedTools.join(",")] : []), // one value: a list would take what follows
+    ...(o.worktree ? ["--worktree", o.worktree] : []),
     ...(o.resume ? ["--resume", o.resume] : o.prompt ? ["--", o.prompt] : []),
   ];
   const cols = String(Math.max(40, Math.min(400, Math.round(o.cols ?? 120))));
@@ -210,6 +216,10 @@ export async function startAgent(cwd: string, tool: AgentTool, prompt: string | 
   return { ok: true, message: "Started", name };
 }
 
+export function isWorktreeName(name: unknown): name is string {
+  return typeof name === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,59}$/.test(name) && !name.includes("..");
+}
+
 /** Starts Claude Code in a new tmux session. Claude Code writes its session file a moment later, or once the folder is trusted. */
 export async function startSession(o: StartOptions): Promise<ActionResult & { name?: string }> {
   if (!tmuxReady()) return { ok: false, message: "Control Room needs tmux for this. Install it: brew install tmux" };
@@ -221,6 +231,7 @@ export async function startSession(o: StartOptions): Promise<ActionResult & { na
   if (o.model && !isModel(o.model)) return { ok: false, message: "That is not a model name." };
   if (o.effort && !isEffort(o.effort)) return { ok: false, message: "That is not an effort level." };
   if (o.mode && !isMode(o.mode)) return { ok: false, message: "That is not a permission mode." };
+  if (o.worktree && !isWorktreeName(o.worktree)) return { ok: false, message: "A worktree name is letters, digits, - _ and ., up to 60." };
   await writeConf();
   const name = `cr-${randomBytes(4).toString("hex")}`;
   const started = await tmux(newSessionArgs(name, o), 10_000);

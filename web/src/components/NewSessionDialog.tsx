@@ -20,8 +20,15 @@ function folderChoices(snap: Snapshot): string[] {
 
 export function NewSessionDialog({ snap }: { snap: Snapshot }) {
   const choices = useMemo(() => folderChoices(snap), []);
-  // The folder of the account you are on, else the last one you started in.
-  const [cwd, setCwd] = useState(() => startFolder(getState()) ?? choices[0] ?? "");
+  // Opened from a folder's menu, it starts that folder's coordinator. Read once; it is cleared when the dialog closes.
+  const coordinatorFor = useMemo(() => getState().coordinatorFor, []);
+  useEffect(() => () => setState({ coordinatorFor: null }), []);
+  // A coordinator starts where the folder's sessions work. Else the folder of the account you are on, else the last one
+  // you started in.
+  const [cwd, setCwd] = useState(() => {
+    const inFolder = coordinatorFor ? snap.sessions.find((s) => s.folder === coordinatorFor && !s.terminal) : null;
+    return (inFolder && (inFolder.git?.root ?? inFolder.cwd)) || startFolder(getState()) || choices[0] || "";
+  });
   const folderPicked = useRef(false);
   const pickCwd = (folder: string) => {
     folderPicked.current = true;
@@ -101,7 +108,7 @@ export function NewSessionDialog({ snap }: { snap: Snapshot }) {
   const chosen = snap.otherAccounts.find((a) => a.dir === account) ?? null;
   // Claude Code, or another coding agent such as Codex. Claude Code each time: one try of another must not stick.
   const [tool, setTool] = useState("claude");
-  const agent = tool === "claude" ? null : (snap.setup.agents.find((a) => a.id === tool) ?? null);
+  const agent = tool === "claude" || coordinatorFor ? null : (snap.setup.agents.find((a) => a.id === tool) ?? null);
   const [starting, setStarting] = useState(false);
   const [waiting, setWaiting] = useState<string | null>(null); // a console that must be answered before the session shows
   const open = useRef(true);
@@ -145,7 +152,7 @@ export function NewSessionDialog({ snap }: { snap: Snapshot }) {
     if (!canStart) return;
     setStarting(true);
     type Started = ActionResult & { pid?: number; name?: string; note?: string };
-    const r = await api<Started>("/api/sessions/new", agent ? { cwd: cwd.trim(), prompt: fillSlots(prompt, slotValues), tool } : { cwd: cwd.trim(), prompt: fillSlots(prompt, slotValues), ...tune, account: account || undefined }).catch(
+    const r = await api<Started>("/api/sessions/new", agent ? { cwd: cwd.trim(), prompt: fillSlots(prompt, slotValues), tool } : { cwd: cwd.trim(), prompt: fillSlots(prompt, slotValues), ...tune, account: account || undefined, coordinatorFor: coordinatorFor ?? undefined }).catch(
       (err: Error) => ({ ok: false, message: err.message }) as Started,
     );
     // On another account than the one picked: your shell sent it there. Said either way, closed or not.
@@ -189,8 +196,12 @@ export function NewSessionDialog({ snap }: { snap: Snapshot }) {
           </>
         ) : (
           <>
-            <h2 id="new-title">New session</h2>
-            <p className="dialog-sub">{agent?.label ?? "Claude Code"} starts in Control Room. You type to it in its console here, no terminal needed.</p>
+            <h2 id="new-title">{coordinatorFor ? `Coordinator for “${coordinatorFor}”` : "New session"}</h2>
+            <p className="dialog-sub">
+              {coordinatorFor
+                ? "It runs the folder as a project: it splits the work into tasks, starts a session in the folder for each one, on a branch of its own, and follows them. You approve their tools here as usual."
+                : `${agent?.label ?? "Claude Code"} starts in Control Room. You type to it in its console here, no terminal needed.`}
+            </p>
 
             <label className="field">
               <span className="field-label">Folder</span>
@@ -219,7 +230,7 @@ export function NewSessionDialog({ snap }: { snap: Snapshot }) {
               </div>
             </label>
 
-            {snap.setup.agents.length > 0 && (
+            {snap.setup.agents.length > 0 && !coordinatorFor && (
               <label className="field">
                 <span className="field-label">Agent</span>
                 <select className="select" value={tool} onChange={(e) => setTool(e.target.value)}>
@@ -299,7 +310,11 @@ export function NewSessionDialog({ snap }: { snap: Snapshot }) {
                 ref={area}
                 className="input textarea"
                 rows={4}
-                placeholder="What should Claude work on? Enter starts it, Shift+Enter adds a line."
+                placeholder={
+                  coordinatorFor
+                    ? "What is the project? The coordinator plans the tasks from this. Enter starts it, Shift+Enter adds a line."
+                    : "What should Claude work on? Enter starts it, Shift+Enter adds a line."
+                }
                 value={prompt}
                 autoFocus={!typed && !draft}
                 onChange={(e) => setPrompt(e.target.value)}
@@ -361,7 +376,7 @@ export function NewSessionDialog({ snap }: { snap: Snapshot }) {
                 Cancel
               </button>
               <button type="button" className="btn btn-primary" disabled={!canStart} onClick={() => void start()}>
-                <Plus size={15} /> {starting ? "Starting…" : "Start session"}
+                <Plus size={15} /> {starting ? "Starting…" : coordinatorFor ? "Start coordinator" : "Start session"}
               </button>
             </div>
           </>

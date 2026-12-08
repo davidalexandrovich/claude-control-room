@@ -354,7 +354,7 @@ describe("other Claude accounts", () => {
     await f.setFolder("s2", null);
     expect(f.folderOf("s2")).toBeNull();
     const saved = JSON.parse(readFileSync(join(home, ".claude-control-room", "folders.json"), "utf8"));
-    expect(saved).toEqual({ folders: ["Reviews"], sessions: { s1: "Reviews", s3: "Reviews" } });
+    expect(saved).toEqual({ folders: ["Reviews"], sessions: { s1: "Reviews", s3: "Reviews" }, coordinators: {} });
     await f.removeFolder("Reviews");
     expect([f.folderNames(), f.folderOf("s1")]).toEqual([[], null]);
     expect(f.cleanFolder("  Bugs\n and   fixes ")).toBe("Bugs and fixes");

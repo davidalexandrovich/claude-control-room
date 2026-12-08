@@ -123,6 +123,7 @@ export interface Session {
   lastUsedAt: number; // when you last sent it a message or did something to it here
   sortKey: number; // the list runs from the biggest down: lastUsedAt, or where you dropped the card
   folder: string | null; // the folder you put it in, one of Snapshot.folders
+  coordinates: string | null; // the folder it runs as a project's coordinator, else null
   activity: Activity;
   summary: Summary;
   firstPrompt: string | null;
@@ -260,6 +261,7 @@ export interface Snapshot {
   account: Account;
   otherAccounts: OtherAccount[]; // in the order of Settings
   folders: string[]; // the folders you sort sessions into, in the order the list shows them
+  coordinated: string[]; // the folders that have a coordinator, running or stopped: a stopped one can be restarted
   power: PowerState;
   setup: SetupState;
   settings: Settings;

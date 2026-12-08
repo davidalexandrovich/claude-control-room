@@ -41,6 +41,7 @@ export interface State {
   folderMenu: { name: string; x: number; y: number } | null; // a folder's right-click menu, where it opened
   newFolderAt: { x: number; y: number } | null; // the side list's right-click menu, which makes a folder, where it opened
   renamingFolder: string | null; // the folder whose name is being edited, in its header
+  coordinatorFor: string | null; // the folder New session starts a coordinator for, while it does
   newsSeen: string; // the date of the AI news last opened, so the button shows a dot for a newer day's
 }
 
@@ -86,6 +87,7 @@ let state: State = {
   folderMenu: null,
   newFolderAt: null,
   renamingFolder: null,
+  coordinatorFor: null,
   newsSeen: stored("cr.newsSeen", ""),
   // The wall shows the cards as chips only. The old one-switch fold carries over as every card folded.
   ovHidden: VIEW.wallOnly ? [...CARDS] : stored<string[]>("cr.ovHidden", stored("cr.overviewCollapsed", false) ? [...CARDS] : []),
@@ -190,6 +192,13 @@ export async function editFolder(
 /** Makes a folder with no sessions yet. Its header shows at once, so no toast unless it failed. */
 export function newFolder(name: string): Promise<ActionResult> {
   return act("folder:new", "/api/folders/new", { name }, true);
+}
+
+/** Continues a folder's stopped coordinator, in its folder and on its account, and opens it. */
+export async function restartCoordinator(folder: string): Promise<void> {
+  const r = (await act(`folder:${folder}`, "/api/sessions/new", { coordinatorFor: folder, restart: true }, true)) as ActionResult & { pid?: number };
+  if (r.ok && r.pid) setState({ drawer: r.pid, selected: r.pid, typeInto: r.pid });
+  else if (r.ok) toast(r.message, "ok");
 }
 
 /** Puts the session in a folder, made if it is new; null takes it out. */
