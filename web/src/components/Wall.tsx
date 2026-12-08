@@ -198,7 +198,7 @@ export function Wall({ sessions, layout }: { sessions: Session[]; layout: Settin
     [boxRef, dragRef, folderRef],
   );
 
-  if (layout === "focus") return <FocusView sessions={shown} />;
+  if (layout === "focus") return <FocusView sessions={shown} empty={<EmptyWall filter={filter} total={sessions.length} />} />;
 
   // Until the wall is measured, lay tiles out as plain rows instead of a zero-size fit.
   const fit = layout === "fit" && box.w > 0 && box.h > 0 ? fitWall(shown.length, box.w - 6, box.h - 6, GAP) : null;
@@ -250,6 +250,12 @@ function EmptyWall({ filter, total }: { filter: Filter; total: number }) {
       </div>
       <h3>{text.title}</h3>
       <p>{text.body}</p>
+      {/* The tab is remembered across restarts, so an empty one can look like every session is gone. */}
+      {total > 0 && (
+        <button type="button" className="btn" onClick={() => setState({ filter: "all", accountFilter: "" })}>
+          Show all {total}
+        </button>
+      )}
     </div>
   );
 }

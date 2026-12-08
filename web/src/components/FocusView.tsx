@@ -23,7 +23,7 @@ function groups(sessions: Session[], folders: string[], all: Session[]): { folde
 }
 
 /** One session large on the left; every other session as a slim row on the right, under its folder. */
-export function FocusView({ sessions }: { sessions: Session[] }) {
+export function FocusView({ sessions, empty }: { sessions: Session[]; empty: React.ReactNode }) {
   const selected = useStore((s) => s.selected);
   const all = useStore((s) => s.snapshot?.sessions) ?? sessions;
   const menuPid = useStore((s) => s.menu?.pid);
@@ -64,7 +64,7 @@ export function FocusView({ sessions }: { sessions: Session[] }) {
   return (
     <div className="focus-layout" style={listWidth ? ({ "--focus-list": `${listWidth}px` } as React.CSSProperties) : undefined}>
       <div className="focus-main">
-        {current ? <SessionDetail s={current} variant="focus" /> : <div className="wall-empty"><h3>No session to show</h3></div>}
+        {current ? <SessionDetail s={current} variant="focus" /> : empty}
       </div>
       <div className="focus-grip" data-tip="Drag to resize · double-click for the usual width" onPointerDown={startDrag} onDoubleClick={resetWidth} />
       <nav
