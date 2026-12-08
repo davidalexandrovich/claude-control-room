@@ -229,7 +229,9 @@ export class Monitor {
 
   private async collect(): Promise<void> {
     const cfg = settings();
-    const [files, procs] = await Promise.all([readSessionFiles(), processTable()]);
+    const [files, table] = await Promise.all([readSessionFiles(), processTable()]);
+    // When ps can't answer, the last table stands, so the sessions don't all vanish for a tick and come back.
+    const procs = table ?? this.procs;
     this.procs = procs;
     // Asked every time: a terminal there has no session file to tell of it. When tmux can't answer, the last answer
     // stands, so a console stays open.

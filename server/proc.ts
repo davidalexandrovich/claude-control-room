@@ -75,8 +75,11 @@ export interface ProcRow {
   comm: string;
 }
 
-export async function processTable(): Promise<Map<number, ProcRow>> {
+/** Every process, or null when ps fails or times out (a busy or just-woken Mac): an empty table would read as every
+ * session having ended. */
+export async function processTable(): Promise<Map<number, ProcRow> | null> {
   const out = await run("ps", ["-axo", "pid=,ppid=,pcpu=,comm="], { timeoutMs: 5_000 });
+  if (!out.ok) return null;
   const rows = new Map<number, ProcRow>();
   for (const line of out.stdout.split("\n")) {
     const m = /^\s*(\d+)\s+(\d+)\s+([\d.]+)\s+(.*)$/.exec(line);
