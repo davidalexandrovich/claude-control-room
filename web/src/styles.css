@@ -3219,6 +3219,14 @@ body.is-resizing .drawer {
   cursor: default;
 }
 
+.console-links button {
+  display: inline-flex;
+  gap: 5px;
+  padding: 0 7px;
+  font-family: inherit;
+  white-space: nowrap;
+}
+
 /* Minimized: only the bar shows, and the details get the room */
 .console.is-view-min {
   min-height: 0;

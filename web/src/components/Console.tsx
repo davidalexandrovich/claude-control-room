@@ -60,12 +60,13 @@ interface Props {
   autoFocus?: boolean;
   onFocused?: () => void;
   title?: string; // the session's name, for the bar when the rest of its details are out of sight
+  links?: React.ReactNode; // its IDE, PR and ticket, for the bar when maximized hides the buttons in its details
   view?: ConsoleView; // with onView: the bar gets window buttons
   onView?: (view: ConsoleView) => void;
   onPopOut?: () => void;
 }
 
-export default function Console({ name, pid, account, autoFocus = false, onFocused, title, view = "normal", onView, onPopOut }: Props) {
+export default function Console({ name, pid, account, autoFocus = false, onFocused, title, links, view = "normal", onView, onPopOut }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const refit = useRef<() => void>(() => {});
@@ -251,6 +252,11 @@ export default function Console({ name, pid, account, autoFocus = false, onFocus
           {view !== "normal" && title}
           {view === "min" && <span className="muted"> · console minimized, click to show</span>}
         </span>
+        {view === "max" && links && (
+          <div className="console-tools console-links" aria-label="Links">
+            {links}
+          </div>
+        )}
         {view !== "min" && state === "live" && (
           <div className="console-tools" aria-label="Prompts">
             {/* xterm wraps it as a paste, as Claude Code asked, so its new lines don't send it; you press Enter. */}
