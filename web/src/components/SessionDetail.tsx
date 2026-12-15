@@ -290,6 +290,23 @@ export function SessionDetail({ s, variant }: { s: Session; variant: "drawer" | 
                 autoFocus={variant === "popout" || typeInto}
                 onFocused={() => typeInto && setState({ typeInto: null })}
                 title={s.name}
+                links={
+                  <>
+                    <button type="button" data-tip={withKey("Open its folder, to see the changes", "ide")} onClick={() => void openInIde(s)}>
+                      <CodeXml size={14} /> {ide}
+                    </button>
+                    {s.pr && (
+                      <button type="button" data-tip={withKey(s.pr.title, "pr")} onClick={() => openUrl(s.pr!.url, { pid: s.pid })}>
+                        <GitPullRequest size={14} /> #{s.pr.number}
+                      </button>
+                    )}
+                    {s.story && (
+                      <button type="button" data-tip={s.story.name} onClick={() => openUrl(s.story!.url, { pid: s.pid })}>
+                        <SquareKanban size={14} /> sc-{s.story.id}
+                      </button>
+                    )}
+                  </>
+                }
                 view={consoleView}
                 onView={(v) => setState({ consoleView: v })}
                 onPopOut={variant === "popout" ? undefined : () => popoutSession(s.pid)}
