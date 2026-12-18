@@ -4,7 +4,7 @@ import { Bot, GitBranch, PictureInPicture2, SquareTerminal, X } from "lucide-rea
 import { motion } from "motion/react";
 import type { Session } from "../../../shared/types.ts";
 import { popoutSession } from "../lib/native.ts";
-import { closeName, openMenu, setState, toggleMark, useStore } from "../store.ts";
+import { closeName, markClick, openMenu, setState, useStore } from "../store.ts";
 import { FolderChip } from "./Folders.tsx";
 import { MarkKey } from "./Marks.tsx";
 import { NameEditor, RenameButton, statusTime } from "./Monitor.tsx";
@@ -25,7 +25,7 @@ export function TerminalTile({ s, index, selected, first }: { s: Session; index:
       exit={{ opacity: 0, scale: 0.97 }}
       transition={{ type: "spring", stiffness: 420, damping: 38, mass: 0.8 }}
       className={`monitor is-terminal ${s.agent ? "is-agent" : ""} ${running ? "is-running" : ""} ${selected ? "is-selected" : ""} ${menuOn ? "has-menu" : ""} ${marked ? "is-marked" : ""}`}
-      onClick={(e) => (e.metaKey ? toggleMark(s.pid) : setState({ drawer: s.pid, selected: s.pid, typeInto: s.pid }))}
+      onClick={(e) => void (markClick(e, s.pid) || setState({ drawer: s.pid, selected: s.pid, typeInto: s.pid, markAnchor: null }))}
       onContextMenu={(e) => openMenu(e, s.pid)}
       data-pid={s.pid}
       draggable
