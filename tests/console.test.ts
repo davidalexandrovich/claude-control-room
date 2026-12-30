@@ -48,6 +48,19 @@ describe("hosted sessions", () => {
     expect(tuned.slice(tuned.indexOf("claude", tuned.indexOf("-lic") + 2))).toEqual(["claude", "--model", "opus[1m]", "--effort", "high", "--permission-mode", "plan", "--", "hi"]);
   });
 
+  it("gives a session its name from the start, and leaves out the MCP servers you turned off", () => {
+    const after = (args: string[]) => args.slice(args.indexOf("claude", args.indexOf("-lic") + 2) + 1);
+    const o = { cwd: "/repo", resume: "abc", name: "[Cart] fix #8", skipServers: ["db", "aws"] };
+    expect(after(hosted.newSessionArgs("cr-0a1b2c3d", o))).toEqual([
+      "--name", "[Cart] fix #8", "--settings", '{"deniedMcpServers":[{"serverName":"db"},{"serverName":"aws"}]}', "--resume", "abc",
+    ]);
+    expect(after(hosted.newSessionArgs("cr-0a1b2c3d", { cwd: "/repo", name: null, skipServers: [] }))).toEqual([]);
+    // A background session is only shown: its own process runs already, with its own options.
+    const shown = hosted.attachArgs("0a1b2c3d", "/repo", null);
+    expect(after(shown)).toEqual(["attach", "0a1b2c3d"]);
+    expect(shown).toContain("cr-0a1b2c3d");
+  });
+
   it("starts Claude Code on another account by its config folder, and on the usual one without", () => {
     const args = hosted.newSessionArgs("cr-0a1b2c3d", { cwd: "/repo", prompt: "hi", account: { label: "Personal", dir: "/Users/me/my claude" } }, "/bin/zsh");
     expect(args.slice(args.indexOf("/bin/zsh"))).toEqual(["/bin/zsh", "-lic", `export CLAUDE_CONFIG_DIR="$1"; shift; ${RUN}`, "claude", "/Users/me/my claude", "--", "hi"]);
@@ -316,10 +329,10 @@ describe("other Claude accounts", () => {
 
   it("reads the sessions of every account, each marked with its account", async () => {
     const { homes } = await import("../server/homes.ts");
-    const { readSessionFiles } = await import("../server/monitor.ts");
+    const { readSessionFiles } = await import("../server/session-files.ts");
     write(join(home, ".claude", "sessions", "111.json"), { pid: 111, sessionId: "work-1", cwd: "/w", kind: "interactive", entrypoint: "cli" });
     write(join(personal.dir, "sessions", "222.json"), { pid: 222, sessionId: "home-1", cwd: "/h", kind: "interactive", entrypoint: "cli" });
-    const files = await readSessionFiles(homes([personal]));
+    const files = await readSessionFiles(homes([personal]), () => true);
     expect(files.map((f) => [f.sessionId, f.account?.label ?? null]).sort()).toEqual([
       ["home-1", "Personal"],
       ["work-1", null],
@@ -327,7 +340,7 @@ describe("other Claude accounts", () => {
   });
 
   it("shows a conversation open in two processes once: the one Control Room runs, else the newest", async () => {
-    const { oneProcessEach } = await import("../server/monitor.ts");
+    const { oneProcessEach } = await import("../server/session-files.ts");
     const f = (pid: number, sessionId: string, startedAt: number, tmux: string | null) => ({ pid, sessionId, startedAt, tmux });
     const pids = (files: ReturnType<typeof f>[]) => oneProcessEach(files).map((x) => x.pid);
     // `claude --continue` from another app's tmux, newer than the one started here.

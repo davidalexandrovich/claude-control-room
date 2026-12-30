@@ -1,10 +1,11 @@
 import { type MouseEvent, useSyncExternalStore } from "react";
 import { hostedName } from "../../shared/hosted.ts";
 import { ideName, openTarget, targetName } from "../../shared/ides.ts";
-import type { ActionResult, SavedPrompt, Session, Snapshot, StatusKind } from "../../shared/types.ts";
+import { groupOf } from "../../shared/state.ts";
+import type { ActionResult, Group, SavedPrompt, Session, Snapshot } from "../../shared/types.ts";
 import { CARDS } from "./lib/cards.ts";
 
-export type Filter = "all" | "attention" | "working" | "idle" | "inactive";
+export type Filter = "all" | Group;
 export type Panel = "settings" | "worktrees" | "new" | "keys" | "jump" | "news" | null;
 
 export interface Toast {
@@ -16,6 +17,7 @@ export interface Toast {
 export interface State {
   snapshot: Snapshot | null;
   connected: boolean;
+  popout: number | null; // pid of the one session this window shows
   selected: number | null; // pid with keyboard focus
   drawer: number | null; // pid shown in the detail drawer
   closing: number | null; // pid in the close dialog
@@ -72,16 +74,24 @@ export function remember(key: string, value: unknown): void {
   }
 }
 
+/** The tab you were on last time. "Needs you" was kept as "attention" before. */
+function storedFilter(): Filter {
+  const was = stored<string>("cr.filter", "all");
+  const tabs: Filter[] = ["all", "needs", "working", "idle", "inactive"];
+  return was === "attention" ? "needs" : (tabs.find((f) => f === was) ?? "all");
+}
+
 let state: State = {
   snapshot: null,
   connected: false,
+  popout: VIEW.sessionPid,
   selected: null,
   drawer: null,
   closing: null,
   marked: [],
   closingMarked: false,
   panel: null,
-  filter: stored<Filter>("cr.filter", "all"),
+  filter: storedFilter(),
   accountFilter: stored("cr.accountFilter", ""),
   folded: stored<string[]>("cr.folded", []),
   folderMenu: null,
@@ -141,11 +151,15 @@ export function useIdeName(): string {
   return useStore((st) => ideName(st.snapshot?.settings.ide ?? "vscode"));
 }
 
-/** A new terminal in Control Room, in the folder from Settings. Its console opens, ready to type. */
+/** Shows a session with its console, ready to type in. */
+export function showConsole(pid: number): void {
+  setState({ drawer: pid, selected: pid, typeInto: pid });
+}
+
 /** Opens a terminal in the folder of the account you are on, else in the one Settings has for terminals. */
 export async function openTerminal(): Promise<void> {
   const r = (await act("terminal", "/api/terminal", { account: startAccount(getState()) }, true)) as ActionResult & { pid?: number };
-  if (r.ok && r.pid) setState({ drawer: r.pid, selected: r.pid, typeInto: r.pid });
+  if (r.ok && r.pid) showConsole(r.pid);
 }
 
 /** Opens the session's folder in the IDE from Settings, to see its changes. */
@@ -153,10 +167,27 @@ export function openInIde(s: Session): Promise<ActionResult> {
   return act(`${s.pid}:ide`, `/api/sessions/${s.pid}/ide`, {}, true);
 }
 
-/** Opens the session where you can type into it: one that runs here in its console, any other in its own terminal. */
+/** Whether its console opens here: it runs here, or it has no terminal at all and gets one, as one that sleeps. */
+export function opensHere(s: Session): boolean {
+  return openTarget(s, "vscode").kind === "console";
+}
+
+/** Opens the session where you can type into it: in its console here, or in its own terminal. */
 export function openSession(s: Session): void {
-  if (s.hosted) setState({ drawer: s.pid, selected: s.pid, typeInto: s.pid });
-  else void act(`${s.pid}:focus`, `/api/sessions/${s.pid}/focus`, {}, true);
+  if (!opensHere(s)) return void act(`${s.pid}:focus`, `/api/sessions/${s.pid}/focus`, {}, true);
+  showConsole(s.pid);
+  if (!s.hosted) void openConsole(s);
+}
+
+/**
+ * Gives a session a console here: one that sleeps wakes up, one in the background shows in it. Answers with its pid, a
+ * new one when it woke up, or null when it did not work.
+ */
+export async function openConsole(s: Session): Promise<number | null> {
+  if (s.hosted) return s.pid;
+  const r = (await act(`${s.pid}:wake`, `/api/sessions/${s.pid}/wake`, {}, true)) as ActionResult & { pid?: number; note?: string };
+  if (r.note) toast(r.note, "error");
+  return r.ok ? (r.pid ?? null) : null;
 }
 
 /** Opens a session's menu where you right-clicked; a name being typed keeps the usual text menu. */
@@ -197,7 +228,7 @@ export function newFolder(name: string): Promise<ActionResult> {
 /** Continues a folder's stopped coordinator, in its folder and on its account, and opens it. */
 export async function restartCoordinator(folder: string): Promise<void> {
   const r = (await act(`folder:${folder}`, "/api/sessions/new", { coordinatorFor: folder, restart: true }, true)) as ActionResult & { pid?: number };
-  if (r.ok && r.pid) setState({ drawer: r.pid, selected: r.pid, typeInto: r.pid });
+  if (r.ok && r.pid) showConsole(r.pid);
   else if (r.ok) toast(r.message, "ok");
 }
 
@@ -247,22 +278,76 @@ export async function act(key: string, path: string, body: unknown = {}, quiet =
   }
 }
 
-export function connect(onSnapshot: (prev: Snapshot | null, next: Snapshot) => void): () => void {
-  const es = new EventSource("/api/stream");
-  es.addEventListener("snapshot", (ev) => {
-    const next = JSON.parse((ev as MessageEvent).data) as Snapshot;
-    const prev = state.snapshot;
-    setState({ snapshot: next, connected: true });
-    onSnapshot(prev, next);
+const WINDOW = crypto.randomUUID(); // this window, to the server
+const texts = new WeakMap<Session, string>();
+
+/** Keeps the object of every session that did not change, so its tile is not drawn again. */
+function keepSame(prev: Snapshot | null, next: Snapshot): Snapshot {
+  const old = new Map(prev?.sessions.map((s) => [s.sessionId, s]));
+  const sessions = next.sessions.map((s) => {
+    const text = JSON.stringify(s);
+    const was = old.get(s.sessionId);
+    if (was && texts.get(was) === text) return was;
+    texts.set(s, text);
+    return s;
   });
-  es.onerror = () => setState({ connected: false });
-  return () => es.close();
+  return { ...next, sessions };
 }
 
-export const ATTENTION: StatusKind[] = ["approval", "question", "waiting"];
+/**
+ * A session gets a new pid when it falls asleep, wakes up or moves here. What shows it, or has it picked, follows it
+ * there; what belongs to a session that is gone lets go.
+ */
+function follow(st: State, next: Snapshot): Partial<State> {
+  const now = new Map(next.sessions.map((s) => [s.sessionId, s.pid]));
+  const idOf = new Map(st.snapshot?.sessions.map((s) => [s.pid, s.sessionId]));
+  const moved = (pid: number) => {
+    const id = idOf.get(pid);
+    // Not in the list before: a session that just started, or one whose window opened before the list came.
+    return id === undefined ? pid : (now.get(id) ?? null);
+  };
+  const of = (pid: number | null) => (pid === null ? null : moved(pid));
+  return {
+    // A window of one session goes on telling that it ended.
+    popout: st.popout === null ? null : (moved(st.popout) ?? st.popout),
+    selected: of(st.selected),
+    drawer: of(st.drawer),
+    typeInto: of(st.typeInto),
+    renaming: of(st.renaming),
+    closing: st.closing === null ? null : (moved(st.closing) ?? st.closing),
+    marked: st.marked.map(moved).filter((p) => p !== null),
+  };
+}
 
-export function needsYou(s: Session): boolean {
-  return ATTENTION.includes(s.activity.kind) || (s.activity.kind === "idle" && s.activity.askedYou);
+/** The state of the sessions, live. A window nobody sees draws nothing: it catches up when it shows again. */
+export function connect(onSnapshot: (prev: Snapshot | null, next: Snapshot) => void): () => void {
+  let latest: Snapshot | null = null;
+  const draw = () => {
+    if (latest && latest !== state.snapshot) setState((st) => ({ snapshot: latest, ...follow(st, latest!) }));
+  };
+  // The server looks at some things less often while no window shows them.
+  const tell = () => void api("/api/visible", { window: WINDOW, on: !document.hidden }).catch(() => null);
+  const es = new EventSource(`/api/stream?window=${WINDOW}&visible=${document.hidden ? 0 : 1}`);
+  es.addEventListener("snapshot", (ev) => {
+    const next = keepSame(latest, JSON.parse((ev as MessageEvent).data) as Snapshot);
+    onSnapshot(latest, next);
+    latest = next;
+    if (!document.hidden || !state.snapshot) draw();
+  });
+  es.onopen = () => {
+    setState({ connected: true });
+    tell();
+  };
+  es.onerror = () => setState({ connected: false });
+  const onVisibility = () => {
+    tell();
+    if (!document.hidden) draw();
+  };
+  document.addEventListener("visibilitychange", onVisibility);
+  return () => {
+    es.close();
+    document.removeEventListener("visibilitychange", onVisibility);
+  };
 }
 
 /** The accounts to filter by, once there is more than one: the usual one first. */
@@ -314,17 +399,5 @@ export function matchesAccount(s: Session, account: string): boolean {
 
 export function matchesFilter(s: Session, f: Filter): boolean {
   // The filters sort Claude Code and the other agents by what they do; a terminal shows under All.
-  if (isShell(s)) return f === "all";
-  switch (f) {
-    case "all":
-      return true;
-    case "attention":
-      return needsYou(s);
-    case "working":
-      return s.activity.kind === "working" || s.activity.kind === "background";
-    case "idle":
-      return s.activity.kind === "idle";
-    case "inactive":
-      return s.activity.kind === "inactive";
-  }
+  return f === "all" || (!isShell(s) && groupOf(s) === f);
 }

@@ -71,10 +71,11 @@ export function claimIsLive(c: { pid: number; heartbeat: string }, isLiveClaude:
   return !Number.isNaN(t) && Date.now() - t < SHELL_CLAIM_HOURS * 3_600_000;
 }
 
-export function claimsOf(reg: RepoClaims | null, pid: number, sessionId: string): Claim[] {
+/** The claims of a session. One that moved to the background has two processes and two ids, and a claim names one of each. */
+export function claimsOf(reg: RepoClaims | null, pids: number[], sessionIds: string[]): Claim[] {
   if (!reg) return [];
   return reg.claims
-    .filter((c) => c.pid === pid || c.session === sessionId)
+    .filter((c) => pids.includes(c.pid) || sessionIds.includes(c.session))
     .map((c) => ({
       repo: reg.repo,
       worktree: c.worktree,
@@ -88,6 +89,22 @@ export function claimsOf(reg: RepoClaims | null, pid: number, sessionId: string)
 
 export function forgetClaims(mainRoot: string): void {
   cache.delete(mainRoot);
+}
+
+/**
+ * A claim holds only while the process it names runs. When a session goes on in a new process, the repo's own script
+ * writes that one into its claims. It refuses what a live session claimed meanwhile: those branches come back.
+ */
+export async function renewClaims(claims: Claim[], sessionId: string, pid: number): Promise<string[]> {
+  const lost: string[] = [];
+  for (const c of claims) {
+    const script = join(c.repo, "scripts", "worktree_session.py");
+    if (!c.paths.length || !existsSync(script)) continue;
+    const args = [script, "--session", sessionId, "--pid", String(pid), "claim", "--worktree", c.worktree, "--", ...c.paths];
+    if (!(await run("python3", args, { cwd: c.repo, timeoutMs: 30_000 })).ok) lost.push(c.branch);
+    forgetClaims(c.repo);
+  }
+  return lost;
 }
 
 /** Releases one worktree's claim through the repo's own script, optionally deleting the worktree. */

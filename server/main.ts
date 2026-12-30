@@ -16,6 +16,7 @@ import {
   answerQuestion,
   closePlan,
   closeSession,
+  dismissNeed,
   focusSession,
   moveSession,
   newSession,
@@ -47,10 +48,12 @@ import { NAME_PATTERN } from "../shared/hosted.ts";
 import { Monitor } from "./monitor.ts";
 import { checkNews, refreshNews, startNews } from "./news.ts";
 import { noteUsed } from "./order.ts";
+import { isWatched, setVisible, windowClosed, windowOpened } from "./pace.ts";
 import { APP_DIR, BRIDGE_FILE, TAP_DIR } from "./paths.ts";
 import { readPower, setSleepDisabled, sudoersLine } from "./power.ts";
 import { useLoginShellPath } from "./proc.ts";
 import { forgetStories, testToken } from "./shortcut.ts";
+import { freeMemory, sleepIdle, sleepSession, wakeSession } from "./sleeping.ts";
 import { connectLikeUsual, disconnectHome, installStatusLine, uninstallStatusLine } from "./statusline.ts";
 import { installHelper, openStream, resolveResult, updateWindow } from "./vscode.ts";
 import { buildReport, insidePath, prsByBranch, scanRepo, worksIn, type ScanJob } from "./worktrees.ts";
@@ -79,7 +82,7 @@ async function cleanOldTaps(): Promise<void> {
 }
 
 // Actions that count as using a session, so it moves to the front of the list. Closing and renaming do not.
-const USED_BY = new Set(["approve", "reject", "answer", "focus", "remote", "move", "model", "effort", "mode"]);
+const USED_BY = new Set(["approve", "reject", "answer", "focus", "remote", "move", "wake", "model", "effort", "mode"]);
 // What a terminal can do; the rest would type Claude Code's keys and commands into a shell.
 const FOR_TERMINALS = new Set(["focus", "ide", "close", "rename", "place", "folder"]);
 
@@ -95,6 +98,19 @@ export async function startServer(opts: { port?: number; dev?: boolean; installU
   const jobs = new Map<string, ScanJob>();
   const prCache = new Map<string, Awaited<ReturnType<typeof allPrs>>>();
   let port = opts.port ?? Number(process.env.CONTROL_ROOM_PORT ?? 4317);
+
+  // The state of the sessions, again and again: faster while you look, slower for the alerts alone.
+  let ticker: NodeJS.Timeout | undefined;
+  const nextTick = (ms = isWatched() ? 1_200 : 3_000) => {
+    clearTimeout(ticker);
+    ticker = setTimeout(() => void monitor.tick().catch(() => {}).finally(() => nextTick()), ms);
+  };
+  /** A window came on screen: it shows the state of now, not of a while ago. */
+  const soon = () => {
+    if (!ticker) return;
+    void readPower();
+    nextTick(0);
+  };
 
   const sessionAction = async (pid: number, action: string, req: IncomingMessage): Promise<ActionResult | object | null> => {
     const terminal = monitor.snapshot?.sessions.find((s) => s.pid === pid)?.terminal;
@@ -128,6 +144,12 @@ export async function startServer(opts: { port?: number; dev?: boolean; installU
         return placeSession(monitor, pid, await body<{ above?: unknown; below?: unknown }>(req));
       case "folder":
         return folderSession(monitor, pid, (await body<{ folder?: unknown }>(req)).folder ?? null);
+      case "sleep":
+        return sleepSession(monitor, pid);
+      case "wake":
+        return wakeSession(monitor, pid);
+      case "dismiss":
+        return dismissNeed(monitor, pid);
     }
     return null;
   };
@@ -168,12 +190,17 @@ export async function startServer(opts: { port?: number; dev?: boolean; installU
     if (req.method === "GET" && p === "/api/snapshot") return send(res, 200, monitor.snapshot);
     if (req.method === "GET" && p === "/api/stream") {
       res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
+      // The window says whether you can see it. While none is on screen, Control Room looks at things less often.
+      const window = url.searchParams.get("window") ?? randomUUID();
+      windowOpened(window, url.searchParams.get("visible") !== "0");
+      if (isWatched()) soon();
       const push = (s: unknown) => res.write(`event: snapshot\ndata: ${JSON.stringify(s)}\n\n`);
       if (monitor.snapshot) push(monitor.snapshot);
       const off = monitor.subscribe(push);
       const ping = setInterval(() => res.write(": ping\n\n"), 15_000);
       req.on("close", () => {
         off();
+        windowClosed(window);
         clearInterval(ping);
       });
       return;
@@ -235,7 +262,7 @@ export async function startServer(opts: { port?: number; dev?: boolean; installU
       if (used) noteUsed(used.sessionId);
       return send(res, 200, { ok, message: ok ? "Sent" : "That console is closed." });
     }
-    m = /^\/api\/sessions\/(\d+)\/(approve|reject|answer|focus|ide|close|remote|rename|move|model|effort|mode|place|folder)$/.exec(p);
+    m = /^\/api\/sessions\/(\d+)\/(approve|reject|answer|focus|ide|close|remote|rename|move|model|effort|mode|place|folder|sleep|wake|dismiss)$/.exec(p);
     if (m) {
       const sessionId = monitor.snapshot?.sessions.find((s) => s.pid === Number(m![1]))?.sessionId;
       const out = await sessionAction(Number(m[1]), m[2], req);
@@ -244,6 +271,14 @@ export async function startServer(opts: { port?: number; dev?: boolean; installU
       return send(res, out ? 200 : 404, out ?? { ok: false, message: "Unknown action" });
     }
     switch (p) {
+      case "/api/visible": {
+        const b = await body<{ window?: unknown; on?: unknown }>(req);
+        if (typeof b.window === "string") setVisible(b.window, b.on === true);
+        if (b.on === true) soon();
+        return send(res, 200, { ok: true });
+      }
+      case "/api/memory/free":
+        return send(res, 200, await freeMemory(monitor));
       case "/api/update/check":
         return send(res, 200, await checkForUpdate());
       case "/api/update/run":
@@ -287,6 +322,8 @@ export async function startServer(opts: { port?: number; dev?: boolean; installU
           if (typeof b[key] === "boolean") patch[key] = b[key];
         }
         if (typeof b.inactiveAfterMinutes === "number" && b.inactiveAfterMinutes >= 5) patch.inactiveAfterMinutes = b.inactiveAfterMinutes;
+        if (typeof b.sleepAfterMinutes === "number" && (b.sleepAfterMinutes === 0 || b.sleepAfterMinutes >= 10)) patch.sleepAfterMinutes = b.sleepAfterMinutes;
+        if (Array.isArray(b.skipMcpServers)) patch.skipMcpServers = [...new Set(b.skipMcpServers.filter((n) => typeof n === "string" && n !== ""))];
         if (b.layout === "fit" || b.layout === "comfortable" || b.layout === "focus") patch.layout = b.layout;
         if (isIdeId(b.ide)) patch.ide = b.ide;
         if (b.terminalFolder !== undefined) {
@@ -322,7 +359,7 @@ export async function startServer(opts: { port?: number; dev?: boolean; installU
           const connected = await connectLikeUsual({ account: { label, dir }, dir });
           message = `Added ${label}${connected ? ", and connected it so its usage shows here" : ""}. Sign in to it next.`;
           // Asking claude takes a few seconds; the account shows meanwhile, signed in or not once known.
-          void readAccount({ label, dir }).then(() => monitor.tick());
+          void readAccount({ label, dir }).then(() => monitor.fresh());
         }
         // An empty name gives the usual account its own name back.
         if (b.defaultAccountLabel !== undefined) patch.defaultAccountLabel = accountLabel(b.defaultAccountLabel) ?? "Default";
@@ -397,13 +434,13 @@ export async function startServer(opts: { port?: number; dev?: boolean; installU
         await saveSettings(patch);
         // Turned on: today's picks start now, not at the next hourly check.
         if (patch.news) checkNews();
-        await monitor.tick();
+        await monitor.fresh();
         return send(res, 200, { ok: true, message });
       }
       case "/api/power": {
         const b = await body<{ on: boolean }>(req);
         const out = await setSleepDisabled(b.on === true);
-        await monitor.tick();
+        await monitor.fresh();
         return send(res, 200, out);
       }
       case "/api/power/sudoers":
@@ -412,7 +449,7 @@ export async function startServer(opts: { port?: number; dev?: boolean; installU
         const b = await body<{ install: boolean }>(req);
         const out = b.install ? await installStatusLine() : await uninstallStatusLine();
         if (b.install) await refreshLinkScripts();
-        await monitor.tick();
+        await monitor.fresh();
         return send(res, 200, out);
       }
       case "/api/setup/vscode":
@@ -426,7 +463,7 @@ export async function startServer(opts: { port?: number; dev?: boolean; installU
       }
       case "/api/account/refresh":
         await readAccounts();
-        await monitor.tick();
+        await monitor.fresh();
         return send(res, 200, { ok: true, message: currentAccount().email ?? "Not signed in" });
       case "/api/worktrees/scan": {
         const repo = repoOf((await body<{ repo: string }>(req)).repo);
@@ -517,10 +554,11 @@ export async function startServer(opts: { port?: number; dev?: boolean; installU
   await Promise.all([cleanOldTaps(), useLoginShellPath()]);
   await Promise.all([readPower(), checkGh(), readAccounts()]);
   await monitor.tick();
+  nextTick();
   const timers = [
-    setInterval(() => void monitor.tick(), 1_200),
-    setInterval(() => void readPower(), 30_000),
-    setInterval(() => void readAccounts(), 180_000),
+    setInterval(() => void (isWatched() && readPower()), 30_000),
+    setInterval(() => void (isWatched() && readAccounts()), 180_000),
+    setInterval(() => void sleepIdle(monitor).catch(() => {}), 60_000),
   ];
 
   return {
@@ -529,6 +567,7 @@ export async function startServer(opts: { port?: number; dev?: boolean; installU
     monitor,
     stop: async () => {
       timers.forEach(clearInterval);
+      clearTimeout(ticker);
       server.closeAllConnections();
       await new Promise<void>((r) => server.close(() => r()));
     },

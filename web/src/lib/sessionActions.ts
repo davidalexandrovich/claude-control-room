@@ -1,5 +1,6 @@
 // What a session's menu items do, shared with their keys: a click and a key press do the same thing.
 import { claudeCommand, shellQuote } from "../../../shared/claude.ts";
+import { phoneButton } from "../../../shared/phone.ts";
 import type { Session } from "../../../shared/types.ts";
 import { act, api, getState, openInIde, openSession, setState, toast } from "../store.ts";
 import type { SessionKey } from "./keys.ts";
@@ -16,17 +17,24 @@ export function answerable(s: Session): boolean {
   return reachable(s) && s.activity.kind === "question" && !!q && q.count === 1 && !q.multiSelect && q.options.length > 0;
 }
 
-/** Why it can't go to your phone now, or null when it can. */
-export function remoteBlocked(s: Session): string | null {
-  const asking = s.activity.kind === "approval" || s.activity.kind === "question";
-  return asking && !s.remoteUrl ? "Answer the session first, then send it to your phone" : null;
+/** What every phone button, menu item and key does. shared/phone.ts says what they show, and what this will do. */
+export function toPhone(s: Session): void {
+  // The first click still types into the session: a second one would type on top of it.
+  if (getState().busy[`${s.pid}:remote`]) return;
+  const { does, tip } = phoneButton(s);
+  if (does === "open") void api("/api/open", { url: s.remoteUrl, pid: s.pid });
+  else if (does === "send") void act(`${s.pid}:remote`, `/api/sessions/${s.pid}/remote`);
+  else toast(tip, "error");
 }
 
-export function toPhone(s: Session): void {
-  const why = remoteBlocked(s);
-  if (why) return toast(why, "error");
-  if (s.remoteUrl) void api("/api/open", { url: s.remoteUrl, pid: s.pid });
-  else void act(`${s.pid}:remote`, `/api/sessions/${s.pid}/remote`);
+/** Ends its process to free the memory. Its tile and its conversation stay, and opening it wakes it. */
+export function putToSleep(s: Session): void {
+  void act(`${s.pid}:sleep`, `/api/sessions/${s.pid}/sleep`);
+}
+
+/** Its last reply needs nothing from you: it leaves the Needs you list, until its next reply. */
+export function dismissNeed(s: Session): void {
+  void act(`${s.pid}:dismiss`, `/api/sessions/${s.pid}/dismiss`);
 }
 
 export function showDetails(s: Session): void {

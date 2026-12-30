@@ -9,6 +9,7 @@ import {
   GitPullRequestClosed,
   GitPullRequestDraft,
   LoaderCircle,
+  Moon,
   Pencil,
   PictureInPicture2,
   Smartphone,
@@ -17,15 +18,17 @@ import {
   X,
 } from "lucide-react";
 import { motion } from "motion/react";
-import { type MouseEvent, useRef, useState } from "react";
+import { memo, useRef, useState } from "react";
+import { phoneButton } from "../../../shared/phone.ts";
+import { isSettled, lookOf } from "../../../shared/state.ts";
 import type { PullRequest, Session } from "../../../shared/types.ts";
-import { duration } from "../lib/format.ts";
 import { popoutSession } from "../lib/native.ts";
+import { dismissNeed, toPhone } from "../lib/sessionActions.ts";
 import { act, api, openMenu, openSession, setState, toggleMark, useOpenName, useStore } from "../store.ts";
 import { withKey } from "../lib/keys.ts";
 import { CoordinatorChip, FolderChip } from "./Folders.tsx";
 import { MarkKey } from "./Marks.tsx";
-import { IconButton, Ring, StatusOrb, useNow } from "./Primitives.tsx";
+import { IconButton, Ring, Since, StateMark } from "./Primitives.tsx";
 import { TuneChips } from "./Tuning.tsx";
 
 /** A link from a session, or an account's ("" for the usual one), opens in the Chrome profile signed in to that account. */
@@ -208,42 +211,87 @@ export function QuestionCard({ s }: { s: Session }) {
   );
 }
 
-/** Sends the session to the Claude app with /remote-control; once it is there, opens it at claude.ai. */
-export function RemoteButton({ s, look = "pill" }: { s: Session; look?: "pill" | "button" | "icon" }) {
-  const sending = useStore((st) => st.busy[`${s.pid}:remote`]);
-  const on = s.remoteUrl !== null;
-  const asking = !on && (s.activity.kind === "approval" || s.activity.kind === "question");
-  const tip = on
-    ? "On your phone: it is in the Claude app under Code. Click to open it at claude.ai"
-    : asking
-      ? "Answer the session first, then send it to your phone"
-      : withKey("Remote control: continue this session on your phone", "remote");
-  const click = (e: MouseEvent) => {
-    e.stopPropagation();
-    if (s.remoteUrl) openUrl(s.remoteUrl, { pid: s.pid });
-    else void act(`${s.pid}:remote`, `/api/sessions/${s.pid}/remote`);
-  };
-  const size = look === "pill" ? 13 : look === "icon" ? 14 : 15;
-  const icon = sending ? <LoaderCircle size={size} className="spin-fast" /> : <Smartphone size={size} />;
-  const props = { type: "button" as const, "data-tip": tip, "aria-label": on ? "Open on claude.ai" : "Remote control", disabled: sending || asking, onClick: click };
-  if (look === "icon") {
-    return (
-      <button {...props} className={`mb-icon ${on ? "is-shown is-on" : ""}`}>
-        {icon}
-      </button>
-    );
-  }
-  if (look === "button") {
-    return (
-      <button {...props} className={`btn btn-ghost ${on ? "btn-rc-on" : ""}`}>
-        {icon} {on ? "On your phone" : "Remote control"}
-      </button>
-    );
-  }
+/** Its last reply waits for you: what it needs, in plain words. In its details the console is right below. */
+export function ReplyCard({ s, console = false }: { s: Session; console?: boolean }) {
+  const busy = useStore((st) => st.busy[`${s.pid}:dismiss`] || st.busy[`${s.pid}:wake`]);
+  const openIn = useOpenName(s);
   return (
-    <button {...props} className={`rc-btn ${on ? "is-on" : ""}`} data-tip-side="bottom">
-      {icon}
-      <span>rc</span>
+    <div className="ask-card" onClick={(e) => e.stopPropagation()}>
+      <div className="ask-what">{s.activity.ask ?? "Its last reply asked you something"}</div>
+      <div className="ask-buttons">
+        {!console && (
+          <button type="button" className="btn btn-approve" disabled={busy} data-tip={withKey(s.asleep ? "Wakes it, and opens its console" : "Open it and answer", "open")} onClick={() => openSession(s)}>
+            <span>
+              Reply<span className="ask-where"> in {openIn}</span>
+            </span>
+          </button>
+        )}
+        <button type="button" className="btn btn-ghost" disabled={busy} data-tip="Takes it off this list, until its next reply" onClick={() => dismissNeed(s)}>
+          Doesn't need me
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** What the session needs from you now, with its buttons; nothing when it needs nothing. */
+export function AskCard({ s, console }: { s: Session; console?: boolean }) {
+  const a = s.activity;
+  if (a.kind === "approval") return <ApprovalCard s={s} />;
+  if (a.kind === "question") return <QuestionCard s={s} />;
+  return a.askedYou ? <ReplyCard s={s} console={console} /> : null;
+}
+
+/**
+ * The phone button: sends the session to the Claude app with /remote-control, under its name here; once it is there,
+ * opens it at claude.ai. Its looks differ by place, never its words or what it does.
+ */
+export function RemoteButton({ s, look = "pill" }: { s: Session; look?: "pill" | "button" | "icon" | "bar" }) {
+  const sending = useStore((st) => !!st.busy[`${s.pid}:remote`]);
+  const { on, does, label, tip } = phoneButton(s);
+  const size = look === "pill" ? 13 : look === "button" ? 15 : 14;
+  const icon = sending ? <LoaderCircle size={size} className="spin-fast" /> : <Smartphone size={size} />;
+  const looks = {
+    pill: { name: `rc-btn ${on ? "is-on" : ""}`, text: <span>rc</span> },
+    button: { name: `btn btn-ghost ${on ? "btn-rc-on" : ""}`, text: label },
+    icon: { name: `mb-icon ${on ? "is-shown is-on" : ""}`, text: null },
+    bar: { name: on ? "is-on" : "", text: label },
+  };
+  return (
+    <button
+      type="button"
+      className={looks[look].name}
+      data-tip={withKey(tip, "remote")}
+      data-tip-side={look === "pill" ? "bottom" : undefined}
+      aria-label={label}
+      disabled={sending || does === null}
+      onClick={(e) => {
+        e.stopPropagation();
+        toPhone(s);
+      }}
+    >
+      {icon} {looks[look].text}
+    </button>
+  );
+}
+
+/** On a sleeping session: what that means, and a click to wake it. */
+export function AsleepChip({ s }: { s: Session }) {
+  const waking = useStore((st) => !!st.busy[`${s.pid}:wake`]);
+  if (!s.asleep) return null;
+  return (
+    <button
+      type="button"
+      className="chip chip-asleep"
+      disabled={waking}
+      data-tip="It sleeps to free memory. Its conversation is saved. Click to wake it."
+      onClick={(e) => {
+        e.stopPropagation();
+        openSession(s);
+      }}
+    >
+      <Moon size={12} />
+      <span className="chip-text">{waking ? "Waking up…" : "Asleep"}</span>
     </button>
   );
 }
@@ -305,19 +353,15 @@ export function taskLine(s: Session): string {
   return s.nameSource === "summary" ? (s.summary.now ?? "") : s.summary.headline;
 }
 
-export function statusTime(s: Session, now: number): string {
-  return duration(now - s.activity.since);
-}
-
-/** `first`: the first card of its folder, which carries the folder's chip. */
-export function Monitor({ s, index, selected, first }: { s: Session; index: number; selected: boolean; first: boolean }) {
-  const now = useNow();
+/** `first`: the first card of its folder, which carries the folder's chip. Drawn again only when something in it changed. */
+export const Monitor = memo(function Monitor({ s, index, selected, first }: { s: Session; index: number; selected: boolean; first: boolean }) {
   const a = s.activity;
-  // The plain-English "now" line tells an idle session's state best, unless the task line already shows it.
-  const settled = a.kind === "idle" || a.kind === "inactive" || a.kind === "background";
+  // The plain-English "now" line tells an idle session's state best, unless the task line already shows it. One that
+  // goes on by itself says what it waits for.
+  const settled = isSettled(s) || (a.kind === "background" && !a.resumes);
   const detail = settled ? ((s.nameSource !== "summary" ? s.summary.now : null) ?? a.detail) : a.detail;
   const words = lastWords(s);
-  const asking = a.kind === "approval" || a.kind === "question";
+  const prompt = a.kind === "approval" || a.kind === "question";
   // Details that show this session take the rename; the tile behind them does not.
   const renaming = useStore((st) => st.renaming === s.pid && st.drawer !== s.pid);
   const openIn = useOpenName(s);
@@ -330,7 +374,7 @@ export function Monitor({ s, index, selected, first }: { s: Session; index: numb
       animate={{ opacity: 1, scale: 1 }}
       exit={{ opacity: 0, scale: 0.97 }}
       transition={{ type: "spring", stiffness: 420, damping: 38, mass: 0.8 }}
-      className={`monitor st-${a.kind} ${selected ? "is-selected" : ""} ${a.askedYou ? "asked-you" : ""} ${menuOn ? "has-menu" : ""} ${marked ? "is-marked" : ""}`}
+      className={`monitor st-${lookOf(s)} ${s.asleep ? "is-asleep" : ""} ${selected ? "is-selected" : ""} ${menuOn ? "has-menu" : ""} ${marked ? "is-marked" : ""}`}
       onClick={(e) => (e.metaKey ? toggleMark(s.pid) : setState({ drawer: s.pid, selected: s.pid }))}
       onContextMenu={(e) => openMenu(e, s.pid)}
       data-pid={s.pid}
@@ -359,6 +403,7 @@ export function Monitor({ s, index, selected, first }: { s: Session; index: numb
 
       <div className="mon-chips">
         {first && s.folder && <FolderChip name={s.folder} />}
+        <AsleepChip s={s} />
         {s.coordinates && <CoordinatorChip folder={s.coordinates} />}
         <AccountChip s={s} />
         {s.pr && <PrChip pr={s.pr} pid={s.pid} />}
@@ -368,16 +413,17 @@ export function Monitor({ s, index, selected, first }: { s: Session; index: numb
 
       <section className="mon-status">
         <div className="mon-status-line">
-          <StatusOrb kind={a.kind} size={12} />
+          <StateMark s={s} size={12} />
           <span className="mon-status-label">{a.label}</span>
-          <span className="mon-status-time">· {statusTime(s, now)}</span>
+          <span className="mon-status-time">
+            · <Since at={a.since} />
+          </span>
         </div>
-        {!asking && detail && <div className="mon-status-detail">{detail}</div>}
-        {a.kind === "approval" && <ApprovalCard s={s} />}
-        {a.kind === "question" && <QuestionCard s={s} />}
+        {!prompt && !a.askedYou && detail && <div className="mon-status-detail">{detail}</div>}
+        <AskCard s={s} />
       </section>
 
-      {!asking && words && (
+      {!prompt && words && (
         <blockquote className="mon-preview">
           <span className="who">{words.who}</span> {words.text}
         </blockquote>
@@ -398,4 +444,4 @@ export function Monitor({ s, index, selected, first }: { s: Session; index: numb
       </footer>
     </motion.article>
   );
-}
+});

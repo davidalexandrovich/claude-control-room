@@ -5,7 +5,8 @@ export const HOME = homedir();
 // The usual account's Claude Code config folder. Others are in Settings; accounts.ts has the folders inside each.
 export const CLAUDE_DIR = join(HOME, ".claude");
 
-export const APP_DIR = join(HOME, ".claude-control-room");
+// A second copy, to try a change beside the app you use, gets a folder of its own.
+export const APP_DIR = process.env.CONTROL_ROOM_DIR || join(HOME, ".claude-control-room");
 export const CONFIG_FILE = join(APP_DIR, "config.json");
 export const TAP_DIR = join(APP_DIR, "statusline");
 export const TAP_SCRIPT = join(APP_DIR, "statusline-tap.sh");

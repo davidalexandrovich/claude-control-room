@@ -8,7 +8,9 @@ import {
   Copy,
   FolderOpen,
   GitPullRequest,
+  MailCheck,
   MonitorDown,
+  Moon,
   PanelRight,
   Pencil,
   PictureInPicture2,
@@ -20,24 +22,28 @@ import {
 import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { type Choice, EFFORTS, MODELS, MODES, modelAlias } from "../../../shared/claude.ts";
+import { phoneButton } from "../../../shared/phone.ts";
+import { sleepRefusal } from "../../../shared/state.ts";
 import type { Session } from "../../../shared/types.ts";
+import { gigabytes } from "../lib/format.ts";
 import { type KeyId, KEYS } from "../lib/keys.ts";
 import { popoutSession } from "../lib/native.ts";
 import {
   answerable,
   copyResumeCommand,
   copySessionId,
+  dismissNeed,
   moveTo,
+  putToSleep,
   reachable,
-  remoteBlocked,
   showDetails,
   showInFinder,
   toPhone,
 } from "../lib/sessionActions.ts";
-import { act, closeName, openInIde, openSession, setState, useIdeName, useOpenName, useStore } from "../store.ts";
+import { act, closeName, openInIde, openSession, opensHere, setState, showConsole, useIdeName, useOpenName, useStore } from "../store.ts";
 import { FolderPicker } from "./Folders.tsx";
 import { NameEditor, openUrl } from "./Monitor.tsx";
-import { StatusOrb } from "./Primitives.tsx";
+import { StateMark } from "./Primitives.tsx";
 import { blocked, type What } from "./Tuning.tsx";
 
 const TUNES: { what: What; label: string; choices: Choice[] }[] = [
@@ -190,14 +196,15 @@ function Menu({ s, x, y }: { s: Session; x: number; y: number }) {
 
   const q = a.question;
   const idle = a.kind === "idle" || a.kind === "inactive";
-  const remoteOn = s.remoteUrl !== null;
+  const phone = phoneButton(s);
+  const cantSleep = sleepRefusal(s);
   // To the front or the end of its folder: the list keeps each folder together.
   const mine = order?.filter((x) => x.folder === s.folder);
   const first = mine?.[0];
   const last = mine?.[mine.length - 1];
   const move = async () => {
     const r = (await act(`${s.pid}:move`, `/api/sessions/${s.pid}/move`)) as { ok: boolean; pid?: number };
-    if (r.ok && r.pid) setState({ drawer: r.pid, selected: r.pid, typeInto: r.pid });
+    if (r.ok && r.pid) showConsole(r.pid);
   };
 
   return createPortal(
@@ -215,7 +222,7 @@ function Menu({ s, x, y }: { s: Session; x: number; y: number }) {
       <div className="ctx-head">
         {renaming ? <NameEditor s={s} className="ctx-name" onDone={close} /> : <div className="ctx-name">{s.name}</div>}
         <div className="ctx-sub">
-          <StatusOrb kind={a.kind} size={8} />
+          <StateMark s={s} size={8} />
           <span>
             {a.label} · {s.repoName}
           </span>
@@ -246,10 +253,23 @@ function Menu({ s, x, y }: { s: Session; x: number; y: number }) {
         </div>
       )}
 
+      {a.askedYou && (
+        <div className="ctx-group">
+          <div className="ctx-ask">{a.ask ?? "Its last reply asked you something"}</div>
+          <Item
+            icon={<MailCheck size={14} />}
+            label="Doesn't need me"
+            tip="Takes it off the Needs you list, until its next reply"
+            disabled={busy[`${s.pid}:dismiss`]}
+            onClick={run(() => dismissNeed(s))}
+          />
+        </div>
+      )}
+
       <div className="ctx-group">
         <Item
-          icon={s.hosted ? <SquareTerminal size={14} /> : <CodeXml size={14} />}
-          label={s.terminal ? "Type in it" : s.hosted ? "Type in its console" : `Open in ${openIn}`}
+          icon={opensHere(s) ? <SquareTerminal size={14} /> : <CodeXml size={14} />}
+          label={s.terminal ? "Type in it" : s.asleep ? "Wake it and type in its console" : opensHere(s) ? "Type in its console" : `Open in ${openIn}`}
           keys="open"
           onClick={run(() => openSession(s))}
         />
@@ -280,11 +300,21 @@ function Menu({ s, x, y }: { s: Session; x: number; y: number }) {
         {!s.terminal && (
           <Item
             icon={<Smartphone size={14} />}
-            label={remoteOn ? "Open on claude.ai" : "Continue on your phone"}
+            label={phone.label}
             keys="remote"
-            tip={remoteBlocked(s) ?? undefined}
-            disabled={busy[`${s.pid}:remote`] || !!remoteBlocked(s)}
+            tip={phone.tip}
+            disabled={busy[`${s.pid}:remote`] || phone.does === null}
             onClick={run(() => toPhone(s))}
+          />
+        )}
+        {!s.terminal && !s.asleep && (
+          <Item
+            icon={<Moon size={14} />}
+            label="Put to sleep"
+            meta={s.memoryMb && !cantSleep ? `frees ${gigabytes(s.memoryMb)}` : null}
+            tip={cantSleep ?? "Ends its process to free the memory. Its conversation is saved, and opening it wakes it."}
+            disabled={!!cantSleep || busy[`${s.pid}:sleep`]}
+            onClick={run(() => putToSleep(s))}
           />
         )}
         {s.pr && <Item icon={<GitPullRequest size={14} />} label={`Open PR #${s.pr.number}`} keys="pr" onClick={run(() => openUrl(s.pr!.url, { pid: s.pid }))} />}
@@ -293,7 +323,7 @@ function Menu({ s, x, y }: { s: Session; x: number; y: number }) {
           <Item icon={<AppWindow size={14} />} label="Open artifact" tip={s.artifacts[0].title ?? undefined} onClick={run(() => openUrl(s.artifacts[0].url, { pid: s.pid }))} />
         )}
         <Item icon={<FolderOpen size={14} />} label="Show folder in Finder" keys="finder" onClick={run(() => showInFinder(s))} />
-        {!s.hosted && tmuxReady && (
+        {!opensHere(s) && tmuxReady && (
           <Item
             icon={<MonitorDown size={14} />}
             label="Move here"

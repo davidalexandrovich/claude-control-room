@@ -12,6 +12,7 @@ describe("demo data", () => {
     const kinds = new Set(snap.sessions.map((s) => s.activity.kind));
     for (const kind of ["working", "approval", "question", "background", "idle", "inactive"]) expect(kinds).toContain(kind);
     expect(snap.sessions.some((s) => s.activity.askedYou)).toBe(true);
+    expect(snap.sessions.some((s) => s.asleep)).toBe(true);
     const folders = [...snap.folders, null];
     expect(snap.sessions.map((s) => s.folder)).toEqual(folders.flatMap((f) => snap.sessions.filter((s) => s.folder === f).map(() => f)));
     for (const f of folders) {
@@ -77,6 +78,18 @@ describe("demo server", () => {
     const refused = await (await post(`/api/sessions/${asking.pid}/remote`)).json();
     expect(refused.ok).toBe(false);
     expect((await snapshot()).sessions.find((s) => s.pid === asking.pid)?.remoteUrl).toBeNull();
+  });
+
+  it("puts a session to sleep and wakes it, and lets you say that one doesn't need you", async () => {
+    const act = async (pid: number, action: string) => (await (await post(`/api/sessions/${pid}/${action}`)).json()) as { ok: boolean };
+    const at = async (pid: number) => (await snapshot()).sessions.find((s) => s.pid === pid)!;
+    const sleeper = (await snapshot()).sessions.find((s) => s.asleep)!;
+    expect((await act(sleeper.pid, "sleep")).ok).toBe(false);
+    expect((await act(sleeper.pid, "wake")).ok).toBe(true);
+    expect((await at(sleeper.pid)).asleep).toBe(false);
+    const asks = (await snapshot()).sessions.find((s) => s.activity.askedYou)!;
+    expect((await act(asks.pid, "dismiss")).ok).toBe(true);
+    expect((await at(asks.pid)).activity.askedYou).toBe(false);
   });
 
   it("renames a session, and refuses an empty name", async () => {

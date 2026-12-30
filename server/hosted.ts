@@ -8,7 +8,8 @@ import { isEffort, isMode, isModel } from "../shared/claude.ts";
 import { type AgentTool, agentScript, promptArg } from "../shared/agents.ts";
 import { isHostedName } from "../shared/hosted.ts";
 import type { AccountRef, ActionResult } from "../shared/types.ts";
-import { APP_DIR } from "./paths.ts";
+import { settings } from "./config.ts";
+import { APP_DIR, HOME } from "./paths.ts";
 import { CHILD_ENV, run } from "./proc.ts";
 
 // A socket of its own: the person's own tmux, its config and its sessions stay untouched.
@@ -110,8 +111,15 @@ export async function screenLines(name: string, keep: number): Promise<string[]>
   return lines.slice(-keep).map((l) => l.slice(0, 300));
 }
 
+/** The last lines on a hosted session's screen with their colours, which tell a suggestion from what you typed. */
+export async function screenColours(name: string): Promise<string | null> {
+  const out = await tmux(["capture-pane", "-p", "-e", "-t", `=${name}:`], 2_000);
+  return out.ok ? out.stdout : null;
+}
+
 export interface StartOptions {
   cwd: string;
+  name?: string | null; // your name for it, which Claude Code shows in its prompt box, in /resume and on your phone
   prompt?: string | null;
   resume?: string | null; // a session id to continue
   model?: string | null; // an alias such as "opus", or a full model name
@@ -121,6 +129,7 @@ export interface StartOptions {
   appendSystemPrompt?: string | null; // added to Claude Code's own system prompt, as for a project's coordinator
   allowedTools?: string[]; // permission rules it needs no approval for
   worktree?: string | null; // a git worktree of this name for the session, made by Claude Code
+  skipServers?: string[]; // MCP servers it does not start
   cols?: number;
   rows?: number;
 }
@@ -132,14 +141,22 @@ export interface StartOptions {
 export function newSessionArgs(name: string, o: StartOptions, shell = process.env.SHELL || "/bin/zsh"): string[] {
   // "--" ends Claude Code's own options, so a message that starts with "-" stays a message.
   const claude = [
+    ...(o.name ? ["--name", o.name] : []),
     ...(o.model ? ["--model", o.model] : []),
     ...(o.effort ? ["--effort", o.effort] : []),
     ...(o.mode ? ["--permission-mode", o.mode] : []),
     ...(o.appendSystemPrompt ? ["--append-system-prompt", o.appendSystemPrompt] : []),
     ...(o.allowedTools?.length ? ["--allowed-tools", o.allowedTools.join(",")] : []), // one value: a list would take what follows
     ...(o.worktree ? ["--worktree", o.worktree] : []),
+    // Claude Code adds this list to the ones in your settings files, for this session alone.
+    ...(o.skipServers?.length ? ["--settings", JSON.stringify({ deniedMcpServers: o.skipServers.map((serverName) => ({ serverName })) })] : []),
     ...(o.resume ? ["--resume", o.resume] : o.prompt ? ["--", o.prompt] : []),
   ];
+  return claudeInTmux(name, o, claude, shell);
+}
+
+/** The arguments for `tmux new-session` that run `claude` with these arguments, on the account you picked. */
+function claudeInTmux(name: string, o: Pick<StartOptions, "cwd" | "account" | "cols" | "rows">, claude: string[], shell: string): string[] {
   const cols = String(Math.max(40, Math.min(400, Math.round(o.cols ?? 120))));
   const rows = String(Math.max(10, Math.min(200, Math.round(o.rows ?? 36))));
   // Another account: Claude Code finds its login, settings and sessions in the folder CLAUDE_CONFIG_DIR names; the
@@ -234,7 +251,27 @@ export async function startSession(o: StartOptions): Promise<ActionResult & { na
   if (o.worktree && !isWorktreeName(o.worktree)) return { ok: false, message: "A worktree name is letters, digits, - _ and ., up to 60." };
   await writeConf();
   const name = `cr-${randomBytes(4).toString("hex")}`;
-  const started = await tmux(newSessionArgs(name, o), 10_000);
+  const started = await tmux(newSessionArgs(name, { skipServers: settings().skipMcpServers, ...o }), 10_000);
   if (!started.ok) return { ok: false, message: (started.stderr || started.stdout).trim() || "tmux did not start the session." };
+  return { ok: true, message: "Started", name };
+}
+
+/** Pure: the arguments for `tmux new-session` that show a background session in a console here. */
+export function attachArgs(jobId: string, cwd: string, account: AccountRef | null, shell = process.env.SHELL || "/bin/zsh"): string[] {
+  return claudeInTmux(`cr-${jobId}`, { cwd, account }, ["attach", jobId], shell);
+}
+
+/**
+ * Shows a session that runs in the background in a console here. The console is named after its job, so each has one.
+ * When Claude Code had stopped the session, this starts it again. Closing the console leaves the session running.
+ */
+export async function startAttach(jobId: string, cwd: string, account: AccountRef | null): Promise<ActionResult & { name?: string }> {
+  if (!tmuxReady()) return { ok: false, message: "Control Room needs tmux for this. Install it: brew install tmux" };
+  const name = `cr-${jobId}`;
+  if (!isHostedName(name)) return { ok: false, message: "That is not a session in the background." };
+  if ((await hostedSessions())?.has(name)) return { ok: true, message: "Its console is open already.", name };
+  await writeConf();
+  const started = await tmux(attachArgs(jobId, existsSync(cwd) ? cwd : HOME, account), 10_000);
+  if (!started.ok) return { ok: false, message: (started.stderr || started.stdout).trim() || "tmux did not start the console." };
   return { ok: true, message: "Started", name };
 }

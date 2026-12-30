@@ -130,7 +130,7 @@ function CloseSession({ s }: { s: Session }) {
           >
             <b>Close the session and release all claims</b>
             <span>
-              Stops Claude{s.vscodeLinked ? " and closes its terminal tab" : ""}.{" "}
+              {s.asleep ? "It sleeps, so nothing has to stop. Its conversation stays in Claude Code's /resume." : `Stops Claude${s.jobId ? " in the background" : ""}${s.vscodeLinked ? " and closes its terminal tab" : ""}.`}{" "}
               {s.claims.length
                 ? `Releases ${plural(paths, "claimed path")}${leases.length ? ` and the ${leases.join(", ")} lease${leases.length === 1 ? "" : "s"}` : ""}.`
                 : "This session holds no claims."}

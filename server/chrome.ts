@@ -47,7 +47,7 @@ export function linkScript(profile: string | null): string {
   const open = profile ? `open ${chromeArgs(profile, "$1").map((a) => (a === "$1" ? '"$1"' : `'${a}'`)).join(" ")} 2>/dev/null || open "$1"` : `open "$1"`;
   return `#!/bin/sh
 # Control Room (installed by the app): opens the links of this account's sessions in its own Chrome profile.
-# A sign-in started from Control Room hands its link to the app instead, for a private window.
+# A sign-in started from Control Room hands its link to the app instead, which opens it.
 if [ -n "$CONTROL_ROOM_SIGNIN" ]; then
   printf '%s\\n' "$1" > "$CONTROL_ROOM_SIGNIN"
   exit 0

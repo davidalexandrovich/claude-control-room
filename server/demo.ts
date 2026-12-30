@@ -12,11 +12,12 @@ import { ideName, isIdeId, openTarget, targetName } from "../shared/ides.ts";
 import { withPrompt } from "../shared/prompts.ts";
 import { withAgent } from "../shared/agents.ts";
 import type { ActionResult, Session, Settings, Snapshot, WorktreeReport } from "../shared/types.ts";
-import { demoClosePlan, DEMO_DEFAULT_COUNT, demoSnapshot, demoWorktrees } from "./demo-data.ts";
+import { phoneButton } from "../shared/phone.ts";
+import { sleepRefusal } from "../shared/state.ts";
+import { demoClosePlan, DEMO_DEFAULT_COUNT, demoMemory, demoSnapshot, demoWorktrees } from "./demo-data.ts";
 import { body, refusal, send, serveStatic } from "./http.ts";
 import { cleanName } from "./names.ts";
 import { sudoersLine } from "./power.ts";
-import { remoteRefusal } from "./remote.ts";
 
 export interface DemoRunning {
   port: number;
@@ -37,7 +38,8 @@ export async function startDemo(opts: { port?: number; sessions?: number } = {})
   };
   const find = (pid: number) => snap.sessions.find((s) => s.pid === pid) ?? null;
   const update = (pid: number, change: (s: Session) => Partial<Session>) => {
-    snap = { ...snap, sessions: snap.sessions.map((s) => (s.pid === pid ? { ...s, ...change(s) } : s)) };
+    const sessions = snap.sessions.map((s) => (s.pid === pid ? { ...s, ...change(s) } : s));
+    snap = { ...snap, sessions, memory: demoMemory(sessions) };
     publish();
   };
   const working = (detail: string) => (s: Session) => ({
@@ -77,13 +79,23 @@ export async function startDemo(opts: { port?: number; sessions?: number } = {})
         publish();
         return { ok: true, message: `Closed “${s.name}”` };
       case "remote": {
-        if (s.remoteUrl) return { ok: true, message: "It is already on your phone." };
-        const asking = s.activity.kind === "approval" || s.activity.kind === "question";
-        const refused = remoteRefusal({ status: asking ? "waiting" : null });
-        if (refused) return { ok: false, message: refused };
-        update(pid, () => ({ remoteUrl: `https://claude.ai/code/session_demo${pid}` }));
-        return { ok: true, message: "On your phone now: open the Claude app and tap Code." };
+        const phone = phoneButton(s);
+        if (phone.does === "open") return { ok: true, message: "It is already on your phone." };
+        if (phone.does === null) return { ok: false, message: phone.tip };
+        update(pid, () => ({ remoteUrl: `https://claude.ai/code/session_demo${pid}`, remoteName: null, asleep: false }));
+        return { ok: true, message: `On your phone now as “${s.name}”. Open the Claude app and tap Code.` };
       }
+      case "dismiss":
+        if (!s.activity.askedYou) return { ok: false, message: "It is not waiting for you now." };
+        update(pid, (x) => ({ activity: { ...x.activity, askedYou: false, ask: null, label: "Idle", detail: "Done — ready for the next step" } }));
+        return { ok: true, message: `“${s.name}” doesn't count as waiting for you now. Its next reply counts again.` };
+      case "sleep": {
+        const why = sleepRefusal(s);
+        return { ok: false, message: why ?? NOT_HERE };
+      }
+      case "wake":
+        update(pid, (x) => ({ asleep: false, memoryMb: 1180, activity: { ...x.activity, kind: "idle", label: "Idle", detail: "Done — ready for the next step", since: Date.now() } }));
+        return { ok: true, message: "It is awake again." };
       case "rename": {
         const name = cleanName((await body<{ name?: unknown }>(req)).name);
         if (!name) return { ok: false, message: "Type a name first." };
@@ -161,12 +173,16 @@ export async function startDemo(opts: { port?: number; sessions?: number } = {})
     }
     if (req.method !== "POST") return send(res, 404, { ok: false, message: "Not found" });
 
-    m = /^\/api\/sessions\/(\d+)\/(approve|reject|answer|focus|ide|close|remote|rename|move|model|effort|mode|place|folder)$/.exec(p);
+    m = /^\/api\/sessions\/(\d+)\/(approve|reject|answer|focus|ide|close|remote|rename|move|model|effort|mode|place|folder|sleep|wake|dismiss)$/.exec(p);
     if (m) {
       const out = await sessionAction(Number(m[1]), m[2], req);
       return send(res, out ? 200 : 404, out ?? { ok: false, message: "Unknown action" });
     }
     switch (p) {
+      case "/api/visible":
+        return send(res, 200, { ok: true, message: "Seen" });
+      case "/api/memory/free":
+        return send(res, 200, { ok: true, message: "In the app, this puts every idle session to sleep and says how much memory that frees." });
       case "/api/update/check":
         return send(res, 200, snap.update);
       case "/api/update/run":
@@ -229,6 +245,8 @@ export async function startDemo(opts: { port?: number; sessions?: number } = {})
           if (typeof b[key] === "boolean") patch[key] = b[key];
         }
         if (typeof b.inactiveAfterMinutes === "number" && b.inactiveAfterMinutes >= 5) patch.inactiveAfterMinutes = b.inactiveAfterMinutes;
+        if (typeof b.sleepAfterMinutes === "number") patch.sleepAfterMinutes = b.sleepAfterMinutes;
+        if (Array.isArray(b.skipMcpServers)) patch.skipMcpServers = b.skipMcpServers.filter((n) => typeof n === "string");
         if (typeof b.newsAccount === "string") patch.newsAccount = b.newsAccount;
         if (b.layout === "fit" || b.layout === "comfortable" || b.layout === "focus") patch.layout = b.layout;
         if (isIdeId(b.ide)) patch.ide = b.ide;

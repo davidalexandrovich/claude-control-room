@@ -33,6 +33,10 @@ function webPreferences() {
   return { preload: PRELOAD, contextIsolation: true, sandbox: true, autoplayPolicy: "no-user-gesture-required" };
 }
 
+// A window made hidden is drawn all the same until it was shown once, and its page thinks you see it. This says no: the
+// panel nobody had opened yet took 20% of a processor core. Without that first drawing there is no "ready-to-show".
+const UNSEEN = { show: false, paintWhenInitiallyHidden: false };
+
 function isOurUrl(url) {
   return server && url.startsWith(server.url);
 }
@@ -85,7 +89,7 @@ function createMain(showNow) {
     minWidth: 980,
     minHeight: 640,
     title: "Control Room",
-    show: false,
+    ...(showNow ? { show: false } : UNSEEN),
     titleBarStyle: isMac ? "hiddenInset" : "default",
     trafficLightPosition: { x: 18, y: 19 },
     backgroundColor: BG,
@@ -118,7 +122,7 @@ function createPanel() {
   panel = new BrowserWindow({
     width: PANEL_WIDTH,
     height: 520,
-    show: false,
+    ...UNSEEN,
     frame: false,
     resizable: false,
     movable: false,

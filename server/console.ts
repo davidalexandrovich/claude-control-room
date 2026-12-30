@@ -159,6 +159,10 @@ class ControlClient {
     this.proc.stdin.write(`${commands.map((c) => c.cmd).join(" ; ")}\n`);
   }
 
+  get watched(): boolean {
+    return this.listeners.size > 0;
+  }
+
   resize(cols: number, rows: number): void {
     this.size = clampSize(cols, rows);
     const [c, r] = this.size;
@@ -244,6 +248,11 @@ function clientFor(name: string): ControlClient | null {
 
 export function watchConsole(name: string, cols: number, rows: number, listener: Listener): (() => void) | null {
   return clientFor(name)?.join(listener, cols, rows) ?? null;
+}
+
+/** Whether a window shows this console now. */
+export function isShown(name: string): boolean {
+  return clients.get(name)?.watched ?? false;
 }
 
 export function typeInConsole(name: string, data: string): boolean {

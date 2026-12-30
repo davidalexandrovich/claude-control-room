@@ -14,6 +14,9 @@ export const DEFAULT_SETTINGS: Settings = {
   sounds: true,
   aiSummaries: true,
   inactiveAfterMinutes: 120,
+  // A second copy sees the same sessions as the app you use. That app would not know about a session it put to sleep.
+  sleepAfterMinutes: process.env.CONTROL_ROOM_DIR ? 0 : 120,
+  skipMcpServers: [],
   includeIdePanel: false,
   ide: "vscode",
   terminalFolder: HOME,
@@ -35,6 +38,8 @@ let current: Settings = { ...DEFAULT_SETTINGS };
 export function cleanSettings(raw: Partial<Settings>): Settings {
   const s = { ...DEFAULT_SETTINGS, ...raw };
   if (!isIdeId(s.ide)) s.ide = DEFAULT_SETTINGS.ide;
+  if (typeof s.sleepAfterMinutes !== "number" || !(s.sleepAfterMinutes >= 0)) s.sleepAfterMinutes = DEFAULT_SETTINGS.sleepAfterMinutes;
+  s.skipMcpServers = Array.isArray(s.skipMcpServers) ? s.skipMcpServers.filter((n) => typeof n === "string" && n !== "") : [];
   s.accounts = cleanAccounts(s.accounts);
   s.defaultAccountLabel = accountLabel(s.defaultAccountLabel) ?? DEFAULT_SETTINGS.defaultAccountLabel;
   if (!s.accounts.some((a) => a.dir === s.newSessionAccount)) s.newSessionAccount = "";

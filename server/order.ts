@@ -56,6 +56,17 @@ export function sortKey(sessionId: string, lastUsedAt: number): number {
   return p && p.at >= lastUsedAt ? p.key : lastUsedAt;
 }
 
+/** A conversation that goes on under another id keeps its place in the list. */
+export function keepPlace(was: string, now: string): void {
+  const s = load();
+  const used = s.used.get(was);
+  const placed = s.placed.get(was);
+  if ((!used || s.used.has(now)) && (!placed || s.placed.has(now))) return;
+  if (used && !s.used.has(now)) setNewest(s.used, now, used);
+  if (placed && !s.placed.has(now)) setNewest(s.placed, now, placed);
+  void save(WRITE_MS);
+}
+
 export function noteUsed(sessionId: string): void {
   setNewest(load().used, sessionId, Date.now());
   save(WRITE_MS);

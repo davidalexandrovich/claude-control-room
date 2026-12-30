@@ -10,13 +10,15 @@ export type What = "model" | "effort" | "mode";
 
 /** Why `what` can't change from here right now, or null. The server checks again; this says it before you pick. */
 export function blocked(s: Session, what: What): string | null {
+  if (s.asleep) return "It sleeps. Wake it first.";
+  if (s.jobId && !s.tmux && !s.vscodeLinked) return "It runs in the background. Open its console first.";
   if (what === "mode" ? !s.tmux : !s.tmux && !s.vscodeLinked) {
     return what === "mode" && s.vscodeLinked
       ? "Press Shift+Tab in its terminal, or move it here (Move here, in its details)."
       : "Control Room can't type in this terminal. Move it here first (Move here, in its details).";
   }
   const k = s.activity.kind;
-  if (k === "approval" || k === "question") return "Answer the session first.";
+  if (k === "approval" || k === "question" || k === "waiting") return "Answer the session first.";
   if (what !== "mode" && k === "working") return "It changes between turns. Wait until it is idle.";
   return null;
 }

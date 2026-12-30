@@ -1,11 +1,12 @@
 import { existsSync } from "node:fs";
-import { readdir, readFile } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { IdeId } from "../shared/ides.ts";
-import type { AccountRef, ChatLine, OtherAccount, Session, Snapshot, Summary } from "../shared/types.ts";
+import type { AccountRef, Activity, ChatLine, OtherAccount, Session, Snapshot, StatusKind, Summary } from "../shared/types.ts";
 import { currentAccount } from "./account.ts";
-import { type Home, homeDir, homes, projectsDir, sessionsDir } from "./homes.ts";
-import { deriveActivity, type StatusFile } from "./activity.ts";
+import { homeDir, homes, projectsDir } from "./homes.ts";
+import { deriveActivity, lastReply, type Reading } from "./activity.ts";
+import { asleepFiles, dropSleeper, sleeperOf, wakingIn } from "./asleep.ts";
 import { claimsOf, repoClaims } from "./claims.ts";
 import { publicSettings, settings } from "./config.ts";
 import { gitInfo, workingGit } from "./git.ts";
@@ -15,91 +16,26 @@ import { agentActivity, allAgents } from "../shared/agents.ts";
 import { agentChoices } from "./agents.ts";
 import { agentUsages } from "./agent-usage.ts";
 import { byFolder } from "../shared/folders.ts";
+import { isDismissed } from "./dismissed.ts";
 import { coordinates, coordinatorOf, folderNames, folderOf, moveCoordinator, setFolder } from "./folders.ts";
 import { ideOf, installedIdes, noteConnectedIdes } from "./ide.ts";
+import { mcpServers } from "./mcp.ts";
+import { childrenOf, measureMemory, memoryOf, memoryState } from "./memory.ts";
+import { pace } from "./pace.ts";
 import { HOME, SUMMARIZER_CWD } from "./paths.ts";
 import { powerState } from "./power.ts";
-import { basename, isClaudeComm, processTable, sleep, type ProcRow } from "./proc.ts";
-import { bridgeIdOf, remoteUrl } from "./remote.ts";
+import { basename, isAlive, isClaudeComm, processTable, sleep, type ProcRow } from "./proc.ts";
+import { phoneName, remoteUrl } from "./remote.ts";
+import { oneProcessEach, readJobs, readSessionFiles, type SessionFile } from "./session-files.ts";
 import { findStoryId, shortcutReady, story as storyFor } from "./shortcut.ts";
 import { defaultEffort, latestUsages, readPermission, readTap, statusLineState } from "./statusline.ts";
-import { maybeSummarize, storedSummary, ticketName } from "./summaries.ts";
-import { sortKey, usedAt } from "./order.ts";
+import { maybeSummarize, storedSummary, storedVerdict, ticketName } from "./summaries.ts";
+import { keepPlace, sortKey, usedAt } from "./order.ts";
 import { newsState } from "./news.ts";
 import { updateState } from "./update.ts";
-import { pickName, savedName, tabName } from "./names.ts";
+import { pickName, savedName, saveName, tabName } from "./names.ts";
 import { modelName, readTranscript, type TranscriptState } from "./transcript.ts";
 import { bridgeConnected, helperState, terminalName, windowFor } from "./vscode.ts";
-
-export interface SessionFile extends StatusFile {
-  pid: number;
-  sessionId: string;
-  cwd: string;
-  kind: string;
-  entrypoint: string;
-  name: string | null;
-  nameSource: string | null;
-  tmux: string | null;
-  bridgeSessionId: string | null; // set while Remote Control is on
-  account: AccountRef | null; // the account whose config folder holds the file; null for ~/.claude
-}
-
-/** The session files of every account. */
-export async function readSessionFiles(list: Home[] = homes()): Promise<SessionFile[]> {
-  return (await Promise.all(list.map(readHomeSessions))).flat();
-}
-
-async function readHomeSessions(home: Home): Promise<SessionFile[]> {
-  const dir = sessionsDir(home.dir);
-  let names: string[];
-  try {
-    names = (await readdir(dir)).filter((n) => /^\d+\.json$/.test(n));
-  } catch {
-    return [];
-  }
-  const files = await Promise.all(
-    names.map(async (n) => {
-      try {
-        const d = JSON.parse(await readFile(join(dir, n), "utf8"));
-        const file: SessionFile = {
-          pid: Number(d.pid),
-          sessionId: String(d.sessionId ?? ""),
-          cwd: String(d.cwd ?? ""),
-          startedAt: Number(d.startedAt ?? 0),
-          kind: String(d.kind ?? ""),
-          entrypoint: String(d.entrypoint ?? ""),
-          name: d.name ?? null,
-          nameSource: d.nameSource ?? null,
-          status: d.status ?? null,
-          waitingFor: d.waitingFor ?? null,
-          updatedAt: typeof d.updatedAt === "number" ? d.updatedAt : null,
-          statusUpdatedAt: typeof d.statusUpdatedAt === "number" ? d.statusUpdatedAt : null,
-          tmux: typeof d.tmux === "string" ? d.tmux : null,
-          bridgeSessionId: bridgeIdOf(d.bridgeSessionId),
-          account: home.account,
-        };
-        return file;
-      } catch {
-        return null;
-      }
-    }),
-  );
-  return files.filter((f): f is SessionFile => f !== null && f.pid > 0 && !!f.sessionId);
-}
-
-/** One process per conversation. `claude --continue` in a folder whose last conversation is still open starts a second
- * process on the same session, so it would show as a second tab of the same chat, and the status, permission prompt
- * and notifications, which go by session, would flip between the two. Keep the one Control Room runs, else the newest:
- * a choice that holds still, so the tab, its terminal and what you selected stay put. */
-export function oneProcessEach<T extends Pick<SessionFile, "sessionId" | "startedAt" | "tmux">>(files: T[]): T[] {
-  const kept = new Map<string, T>();
-  const ours = (f: T) => hostedName(f.tmux) !== null;
-  for (const f of files) {
-    const had = kept.get(f.sessionId);
-    if (!had || (ours(f) !== ours(had) ? ours(f) : f.startedAt > had.startedAt)) kept.set(f.sessionId, f);
-  }
-  return files.filter((f) => kept.get(f.sessionId) === f);
-}
 
 function encodeProjectDir(cwd: string): string {
   return cwd.replace(/[^a-zA-Z0-9]/g, "-");
@@ -108,18 +44,18 @@ function encodeProjectDir(cwd: string): string {
 const transcriptPaths = new Map<string, { path: string | null; at: number }>();
 
 /**
- * The conversation file, in the projects folder of the session's account. `fresh` skips the remembered "none yet": a
- * first message may have just written it.
+ * The conversation file, in the projects folder of the session's account. The first message writes it, in the folder
+ * named after the session's own, so that one is looked at each time. The look through all the others runs now and then,
+ * or at once with `fresh`.
  */
 export async function findTranscript(sessionId: string, cwd: string, account: AccountRef | null, fresh = false): Promise<string | null> {
   const hit = transcriptPaths.get(sessionId);
   if (hit?.path && existsSync(hit.path)) return hit.path;
-  if (hit && !hit.path && !fresh && Date.now() - hit.at < 20_000) return null;
-  let found: string | null = null;
   const projects = projectsDir(homeDir(account));
   const direct = join(projects, encodeProjectDir(cwd), `${sessionId}.jsonl`);
-  if (existsSync(direct)) found = direct;
-  else {
+  let found: string | null = existsSync(direct) ? direct : null;
+  if (!found) {
+    if (hit && !fresh && Date.now() - hit.at < 20_000) return null;
     try {
       for (const dir of await readdir(projects)) {
         const p = join(projects, dir, `${sessionId}.jsonl`);
@@ -175,11 +111,43 @@ function fallbackSummary(input: { story: string | null; note: string | null; tit
   return { headline: "No task description yet", now: null, source: "none", updatedAt: null };
 }
 
+const PROCS_MS = 15_000; // the table of processes is read this often while the same sessions run
+const CHECKING_MS = 20_000; // haiku has read a reply by then; after it, the words of the reply decide
+
+/** A conversation that moved to the background goes on under a new id: its name, folder and place come along. */
+async function carryOver(was: string, now: string): Promise<void> {
+  const [name, taken] = await Promise.all([savedName(was), savedName(now)]);
+  if (name && !taken) await saveName(now, name);
+  const folder = folderOf(was);
+  if (folder && !folderOf(now)) await setFolder(now, folder);
+  await moveCoordinator(was, now);
+  keepPlace(was, now);
+}
+
 const PREVIEW_LINES = 8;
 const SCREEN_LINES = 14; // of a terminal, for its tile
 
 // A terminal at its prompt runs only the shell; anything else in front is a command you started.
 const SHELLS = /^-?(zsh|bash|sh|fish|nu|login)$/;
+
+/** The turn is over: its reply is there to read. */
+const isOver = (kind: StatusKind) => kind === "idle" || kind === "inactive" || kind === "background";
+
+/** The status in haiku's own question. What Control Room makes of the last reply stays out, or haiku would only agree. */
+function statusForSummary(a: Activity): string {
+  if (!isOver(a.kind)) return `${a.label}${a.detail ? ` — ${a.detail}` : ""}`;
+  return a.kind === "background" ? "Its turn is over, but it goes on by itself" : "Its turn is over";
+}
+
+/** Which of its replies you can say doesn't need you: the last one, or what Claude Code itself says it needs. */
+export function replyKey(f: SessionFile, t: TranscriptState | null): number {
+  return lastReply(t)?.at ?? f.statusUpdatedAt ?? 0;
+}
+
+function sumOf(parts: (number | null)[]): number | null {
+  const known = parts.filter((p) => p !== null);
+  return known.length ? known.reduce((a, b) => a + b, 0) : null;
+}
 
 export class Monitor {
   snapshot: Snapshot | null = null;
@@ -191,7 +159,10 @@ export class Monitor {
   private effortReadAt = 0;
   private ticking = false;
   procs = new Map<number, ProcRow>();
+  private procsFor = ""; // the processes of sessions that table was read for
+  private procsAt = 0;
   files = new Map<number, SessionFile>();
+  private carried = new Set<string>(); // session ids that got the name and folder of their terminal's old one
   private hosted: HostedPane[] = []; // tmux sessions on Control Room's own server
   private commands = new Map<string, { command: string | null; since: number }>(); // what each terminal runs, since when
   // What each agent's screen showed, when it last moved, since when it has been moving, and whether it has worked yet.
@@ -208,10 +179,26 @@ export class Monitor {
 
   isLiveClaude = (pid: number): boolean => {
     const p = this.procs.get(pid);
-    return !!p && isClaudeComm(p.comm);
+    return !!p && isClaudeComm(p.comm) && isAlive(pid);
   };
 
-  /** A tick that starts after now, so an action's result is in the snapshot it returns with. */
+  /**
+   * Every process. ps walks them all, so it runs only when a session came or went, and now and then besides. In
+   * between, a session's own process id tells whether it still runs.
+   */
+  private async readProcs(files: SessionFile[]): Promise<Map<number, ProcRow>> {
+    const key = [...new Set(files.flatMap((f) => [f.pid, f.workPid]))].sort((a, b) => a - b).join();
+    if (key === this.procsFor && Date.now() - this.procsAt < PROCS_MS) return this.procs;
+    const table = await processTable();
+    // When ps can't answer, the last table stands, so the sessions don't all vanish for a tick and come back.
+    if (!table) return this.procs;
+    this.procsFor = key;
+    this.procsAt = Date.now();
+    await noteConnectedIdes(table, homes().map((h) => h.dir));
+    return table;
+  }
+
+  /** A tick that starts after now. Every action ends with it: a tick that already runs may have read what was before. */
   async fresh(): Promise<void> {
     while (this.ticking) await sleep(50);
     await this.tick();
@@ -229,43 +216,59 @@ export class Monitor {
 
   private async collect(): Promise<void> {
     const cfg = settings();
-    const [files, table] = await Promise.all([readSessionFiles(), processTable()]);
-    // When ps can't answer, the last table stands, so the sessions don't all vanish for a tick and come back.
-    const procs = table ?? this.procs;
-    this.procs = procs;
     // Asked every time: a terminal there has no session file to tell of it. When tmux can't answer, the last answer
     // stands, so a console stays open.
-    this.hosted = (await hostedPanes()) ?? this.hosted;
+    const [files, jobs, hosted] = await Promise.all([readSessionFiles(), readJobs(), hostedPanes()]);
+    this.hosted = hosted ?? this.hosted;
+    const procs = await this.readProcs(files);
+    this.procs = procs;
     const all = homes();
-    await noteConnectedIdes(procs, all.map((h) => h.dir));
     if (Date.now() - this.effortReadAt > 60_000) {
       this.effortDefaults = new Map(await Promise.all(all.map(async (h) => [h.dir, await defaultEffort(h.dir)] as const)));
       this.effortReadAt = Date.now();
     }
-    const live = oneProcessEach(
+    const running = oneProcessEach(
       files.filter((f) => {
         const p = procs.get(f.pid);
-        if (!p || !isClaudeComm(p.comm) || f.kind !== "interactive") return false;
+        if (!p || !isClaudeComm(p.comm)) return false;
+        if (f.kind !== "interactive" && !(f.kind === "bg" && f.jobId)) return false;
         if (f.cwd.startsWith(SUMMARIZER_CWD)) return false;
         return f.entrypoint === "cli" || (cfg.includeIdePanel && f.entrypoint === "claude-vscode");
       }),
     );
+    // One that sleeps has no process, but keeps its tile. Once it runs again, wherever you woke it, it is awake.
+    for (const f of running) {
+      const slept = sleeperOf(f.sessionId);
+      if (slept && Math.max(f.startedAt, f.workStartedAt ?? 0) > slept.sleptAt) void dropSleeper(f.sessionId).catch(() => {});
+    }
+    const live = [...running, ...asleepFiles(running, jobs, Date.now())].map((f) => {
+      // A session in the background has no terminal of its own; the console that shows it here is named after it. One
+      // that wakes up has its console at once: Claude Code may ask how to go on before it starts.
+      const shownIn = f.tmux ? null : f.jobId ? `cr-${f.jobId}` : wakingIn(f.sessionId);
+      return shownIn && this.hosted.some((p) => p.name === shownIn) ? { ...f, tmux: shownIn } : f;
+    });
     // /clear starts a new conversation in the same process: it stays in the folder it was in.
     for (const f of live) {
       const was = this.files.get(f.pid)?.sessionId;
       const folder = was && was !== f.sessionId ? folderOf(was) : null;
       if (folder && !folderOf(f.sessionId)) void setFolder(f.sessionId, folder).catch(() => {});
       if (was && was !== f.sessionId) void moveCoordinator(was, f.sessionId).catch(() => {});
+      if (f.wasSessionId && !this.carried.has(f.sessionId)) {
+        this.carried.add(f.sessionId);
+        await carryOver(f.wasSessionId, f.sessionId).catch(() => {});
+      }
     }
     this.files = new Map(live.map((f) => [f.pid, f]));
     for (const pid of [...this.transcripts.keys()]) if (!this.files.has(pid)) this.transcripts.delete(pid);
 
+    void measureMemory(running.map((f) => f.workPid)).catch(() => {});
+    const children = childrenOf(procs);
     const terminals = this.hosted.filter((p) => isTerminalName(p.name));
     const agents = this.hosted.filter((p) => isAgentName(p.name));
     for (const name of [...this.commands.keys()]) if (!terminals.some((p) => p.name === name)) this.commands.delete(name);
     for (const name of [...this.screens.keys()]) if (!agents.some((p) => p.name === name)) this.screens.delete(name);
     const sessions = await Promise.all([
-      ...live.map((f) => this.buildSession(f, procs).catch(() => null)),
+      ...live.map((f) => this.buildSession(f, procs, children).catch(() => null)),
       ...terminals.map((p) => this.buildTerminal(p).catch(() => null)),
       ...agents.map((p) => this.buildAgent(p).catch(() => null)),
     ]);
@@ -283,7 +286,7 @@ export class Monitor {
       connected: connections[i + 1].statusLine === "installed" && connections[i + 1].hooks,
     }));
     const windows = bridgeConnected();
-    const [agentList, agentUsage] = await Promise.all([agentChoices(), agentUsages()]);
+    const [agentList, agentUsage, servers] = await Promise.all([agentChoices(), agentUsages(), mcpServers(all.map((h) => h.dir))]);
     const snapshot: Snapshot = {
       at: Date.now(),
       sessions: list,
@@ -294,6 +297,7 @@ export class Monitor {
       folders,
       coordinated: folders.filter((f) => coordinatorOf(f)),
       power: powerState(),
+      memory: memoryState(sumOf(list.map((s) => s.memoryMb)), running.map((f) => f.workPid), children),
       setup: {
         statusLine: connection.statusLine,
         hooks: connection.hooks,
@@ -305,6 +309,7 @@ export class Monitor {
         ghReady: ghReady(),
         shortcutReady: shortcutReady(),
         agents: agentList,
+        mcpServers: servers,
       },
       settings: publicSettings(),
       update: updateState(),
@@ -318,7 +323,7 @@ export class Monitor {
     }
   }
 
-  private async buildSession(f: SessionFile, procs: Map<number, ProcRow>): Promise<Session> {
+  private async buildSession(f: SessionFile, procs: Map<number, ProcRow>, children: Map<number, number[]>): Promise<Session> {
     const cfg = settings();
     const proc = procs.get(f.pid);
     const tap = await readTap(f.sessionId);
@@ -326,7 +331,8 @@ export class Monitor {
     const t = path ? await readTranscript(path) : null;
     if (t) this.transcripts.set(f.pid, t);
     const cwd = tap?.cwd ?? t?.cwd ?? f.cwd;
-    const git = await workingGit(cwd, t?.recentFolders ?? [], f.status === "busy" ? 4_000 : 15_000);
+    // Its branch and changed files move while it works; while it rests, only by what you do in the folder yourself.
+    const git = await workingGit(cwd, t?.recentFolders ?? [], f.asleep ? 5 * 60_000 : pace(f.status === "busy" ? 15_000 : 45_000));
     const shellPid = proc?.ppid ?? 0;
     const tab = tabName(terminalName(shellPid));
     const saved = await savedName(f.sessionId);
@@ -334,7 +340,7 @@ export class Monitor {
     let pr = null;
     if (git?.remote) {
       const slug = `${git.remote.owner}/${git.remote.name}`;
-      refreshRepo(slug, 60_000);
+      refreshRepo(slug, pace(60_000));
       const isMain = !git.branch || git.branch === "main" || git.branch === "master";
       // Sessions in one checkout share its branch, so its PR goes only to the session that made, committed or pushed
       // that branch. A worktree has one session; its PR counts unless it was done before the session started.
@@ -346,15 +352,15 @@ export class Monitor {
     // Work it did in another folder, the latest first: that folder's branch has its PR.
     for (const dir of [...(t?.workedFolders ?? [])].reverse()) {
       if (pr) break;
-      const there = await gitInfo(dir, 60_000);
+      const there = await gitInfo(dir, pace(60_000));
       if (!there?.remote || !there.branch || there.branch === "main" || there.branch === "master") continue;
       const slug = `${there.remote.owner}/${there.remote.name}`;
-      refreshRepo(slug, 60_000);
+      refreshRepo(slug, pace(60_000));
       pr = prForBranch(slug, there.branch);
     }
 
     const reg = git ? await repoClaims(git.mainRoot, this.isLiveClaude) : null;
-    const claims = claimsOf(reg, f.pid, f.sessionId);
+    const claims = claimsOf(reg, [f.pid, f.workPid], [f.sessionId, ...(f.wasSessionId ? [f.wasSessionId] : [])]);
     const userChat = t ? t.chat.filter((c) => c.role === "user").map((c) => c.text).join("\n") : null;
     const storyId = findStoryId([
       git?.branch,
@@ -371,7 +377,14 @@ export class Monitor {
 
     const now = Date.now();
     const ask = f.status === "waiting" ? await readPermission(f.sessionId) : null;
-    const activity = deriveActivity(f, t, now, cfg.inactiveAfterMinutes * 60_000, ask);
+    const reply = lastReply(t);
+    const verdict = cfg.aiSummaries && reply ? await storedVerdict(f.sessionId, reply.at) : null;
+    const read: Reading = {
+      verdict,
+      checking: cfg.aiSummaries && reply !== null && !reply.failed && verdict === null && now - reply.at < CHECKING_MS,
+      dismissed: isDismissed(f.sessionId, replyKey(f, t)),
+    };
+    const activity = deriveActivity(f, t, now, cfg.inactiveAfterMinutes * 60_000, ask, read);
     const title = t?.agentName ?? tap?.sessionName ?? t?.aiTitle ?? null;
     const branch = git?.branch && !["main", "master"].includes(git.branch) ? git.branch : null;
 
@@ -395,38 +408,24 @@ export class Monitor {
 
     const prev = this.prevStatus.get(f.sessionId);
     this.prevStatus.set(f.sessionId, activity.kind);
-    if (cfg.aiSummaries && t && activity.kind !== "inactive") {
-      const recent = t.chat.slice(-14).map((c) => ({ role: c.role, text: c.text }));
+    const over = isOver(activity.kind);
+    // A session at rest needs no new summary, but each last reply is read once: it may wait for you.
+    if (cfg.aiSummaries && t && (activity.kind !== "inactive" || !ai || (reply && !verdict))) {
       void maybeSummarize(
         {
           sessionId: f.sessionId,
           account: f.account,
           basisAt: t.lastEntryAt ?? 0,
-          status: `${activity.label}${activity.detail ? ` — ${activity.detail}` : ""}`,
+          status: statusForSummary(activity),
           title,
           story: story?.name ?? null,
           note: claims[0]?.note ?? null,
           firstPrompt: t.firstPrompt,
-          recent,
+          recent: t.chat.slice(-14).map((c) => ({ role: c.role, text: c.text })),
+          reply: over && reply && !reply.failed ? { text: reply.text, at: reply.at } : null,
         },
-        { turnJustEnded: prev === "working" && activity.kind !== "working", working: activity.kind === "working" },
-      );
-    } else if (cfg.aiSummaries && t && !ai) {
-      // An inactive session still gets one summary so its card says what it was about.
-      void maybeSummarize(
-        {
-          sessionId: f.sessionId,
-          account: f.account,
-          basisAt: t.lastEntryAt ?? 0,
-          status: "Inactive",
-          title,
-          story: story?.name ?? null,
-          note: claims[0]?.note ?? null,
-          firstPrompt: t.firstPrompt,
-          recent: t.chat.slice(-10).map((c) => ({ role: c.role, text: c.text })),
-        },
-        { turnJustEnded: false, working: false },
-      );
+        { turnJustEnded: prev === "working" && over, working: activity.kind === "working" },
+      ).catch(() => {});
     }
 
     const chat: ChatLine[] = t ? t.chat.slice(-PREVIEW_LINES) : [];
@@ -470,9 +469,13 @@ export class Monitor {
       tmux: f.tmux,
       hosted: this.hosted.some((p) => p.name === hostedName(f.tmux)),
       remoteUrl: remoteUrl(f.bridgeSessionId),
+      remoteName: f.bridgeSessionId && !f.broken ? phoneName(f.name, name, nameSource) : null,
       terminal: null,
       agent: null,
       account: f.account,
+      asleep: f.asleep,
+      jobId: f.jobId,
+      memoryMb: f.asleep ? null : memoryOf([f.pid, f.workPid], children),
     };
   }
 
@@ -537,6 +540,9 @@ export class Monitor {
         tool: null,
         question: null,
         askedYou: false,
+        ask: null,
+        checking: false,
+        resumes: false,
       },
       summary: { headline: folder, now: null, source: "none", updatedAt: null },
       firstPrompt: null,
@@ -561,9 +567,13 @@ export class Monitor {
       tmux: p.name,
       hosted: true,
       remoteUrl: null,
+      remoteName: null,
       terminal: { command, screen },
       agent: null,
       account: null,
+      asleep: false,
+      jobId: null,
+      memoryMb: null,
     };
   }
 }
