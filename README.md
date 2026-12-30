@@ -43,6 +43,7 @@ No more searching through terminal tabs.
 - 🗣️ **Plain-English summaries.** Each session says what it works on in one short sentence. Anyone on the team can read it.
 - 🔀 **Git and GitHub on every tile:** branch, changes, pull request, checks and review.
 - 🧭 **Run a folder as a project.** A coordinator session splits the work into tasks and starts a session for each, on a branch of its own. The sessions report back to it.
+- 🌐 **Projects on claude.ai work on your Mac.** Connect a folder once. Threads of your projects can then run in it, and they show here with your other sessions.
 - 📊 **Your Claude usage:** the 5-hour and weekly limits, with their reset times.
 - 🖥️ **Made for many screens.** Put a wall of sessions on any display, or pop one session out to its own window.
 - 🔔 **Alerts with on/off switches:** desktop notifications and a soft chime.
@@ -124,6 +125,35 @@ It does not ask you before it starts a session. You still approve each session's
 Each session messages the coordinator when it finishes, gets stuck or needs a decision. The coordinator steers them the same way.
 Its tile shows **Coordinator** and comes first in its folder.
 When it has stopped, **Restart coordinator** in the folder's menu continues the same conversation.
+
+### Projects on claude.ai
+
+A [project on claude.ai](https://code.claude.com/docs/en/claude-projects) is one conversation where Claude plans the work and gives each task to a thread.
+A thread runs in the cloud, or in a folder on your Mac that you connected. Click **Projects** at the top to connect one:
+
+1. Pick the folder and the Claude account that has the project, and click **Connect**. If Claude Code asks you something first, its console opens there for your answer.
+2. On claude.ai, open the project. Pick **Work locally** from the **+** menu, and write what you want done.
+3. Claude asks to use the folder. Click **Allow once**. The thread starts on your Mac.
+
+The thread shows here like your other sessions, with its status, branch, changes, pull request and memory. Its tile says **claude.ai**.
+When it needs you, it is in **Needs you**, and **Open** takes you to it on claude.ai. You type, approve and answer there.
+
+- **It stays connected.** Control Room keeps `claude remote-control` running in the folder, even while the app is closed. When that stops by itself, the app starts it again, and **Projects** says why it stopped.
+- **Each thread gets a git worktree of its own,** so two threads never change the same files. You can turn that off when you connect the folder.
+- **Threads run in auto mode.** Claude edits files and runs commands without asking you each time. Your own permission rules and hooks still count.
+- **Your phone can start a session there too:** in the Claude app, under **Code**.
+- **Disconnect** also stops the sessions of that folder. Connect it again within about 4 hours, and claude.ai can go on with them.
+- **It uses memory.** Each connected folder keeps one Claude ready, also when no thread runs. Disconnect the ones you don't use.
+- **Threads in the cloud don't show here.** Claude Code has no way to list them for other apps.
+
+**A project on claude.ai, or a coordinator here?**
+
+| | Coordinator in a folder | Project on claude.ai |
+|---|---|---|
+| Where the sessions run | on this Mac | in the cloud, or on this Mac |
+| Where you type | in their consoles here | on claude.ai, or in the Claude app |
+| Who approves the tools | you, as usual | auto mode |
+| When your Mac sleeps | everything waits | threads in the cloud go on |
 
 ### What each status means
 
@@ -290,7 +320,7 @@ Its tile stays, with its name, folder and status. A session that waits for your 
 These sessions never go to sleep by themselves:
 
 - one that still works, waits on a timer, or runs a command in the background;
-- one that is on your phone;
+- one that is on your phone, or that claude.ai started;
 - a coordinator, and the sessions of its folder;
 - one that wrote with another session in the last 12 hours;
 - one that holds worktree claims, for its first 12 idle hours. It gets its claims back when it wakes, unless another session took them;
@@ -298,7 +328,7 @@ These sessions never go to sleep by themselves:
 - one that runs in another terminal. Click **Move here** in its details first.
 
 **Fewer MCP servers:** **Settings → Sessions** lists the MCP servers that run on this Mac. Click off the ones your sessions here don't need.
-It counts for sessions you start or wake after that. Your own Claude Code settings stay as they are.
+It counts for sessions you start or wake after that. Your own Claude Code settings stay as they are. Threads of a project on claude.ai still start all your servers.
 
 Control Room itself uses less too. Its animations stand still while you work in another app, and it looks at git and GitHub less often while none of its windows is on screen.
 
@@ -426,7 +456,7 @@ Then run **Developer: Restart Extension Host** in VS Code. Your terminals keep r
 
 ### Uninstall
 
-1. In the dashboard, open **Settings → Claude Code → Disconnect**. This puts your old status line back.
+1. In the dashboard, open **Settings → Claude Code → Disconnect**. This puts your old status line back. In **Projects**, disconnect your folders too: they stay connected without the app.
 2. Right-click the menu bar icon. Turn off **Open at login**, then choose **Quit**.
 3. Delete `/Applications/Control Room.app`.
 4. Optional: delete `~/.claude-control-room` (settings and small caches) and `~/Library/Application Support/Control Room`.
@@ -532,6 +562,9 @@ The name goes in first because newer versions of Claude Code send any text after
 **A message you did not send** stays yours. Before Control Room types a command or an answer, it sets your text aside with Claude Code's own `Ctrl+S`, and brings it back after that.
 A VS Code terminal can't be read from outside. There your text is cleared first. Press `Ctrl+Y` in that session to get it back.
 
+**Projects** runs `claude remote-control` in a tmux session of its own for each folder you connect, named `crp-…`. The sessions that run below that program are the ones claude.ai started.
+Control Room reads its screen to say how the connection is doing. Which folders you connected is in `~/.claude-control-room/connections.json`.
+
 **Sleep** ends the session's process. Claude Code has the conversation on disk already, so nothing is lost.
 Waking runs `claude --resume` in a new console, with the same model, effort, mode and name.
 Claude Code deletes conversations that nobody used for 30 days. Control Room keeps the file of a sleeping session fresh, so that does not happen to it.
@@ -567,6 +600,7 @@ The console is a tmux control-mode client: it streams the session's output to th
 - Shortcut tokens stay in `~/.claude-control-room/config.json`. The page only ever sees their last four characters.
 - The only calls that leave your Mac are: GitHub, through your own `gh`; Shortcut, only if you add a token; and your own `claude` command, for your account status and the short summaries.
   A session's summary runs on its own account.
+- **Connect** in **Projects** lets claude.ai start sessions in that folder, with your files, tools and MCP servers. Only your click connects a folder. After you sign in to another Claude account, it stays disconnected until you connect it again.
 - After **rc**, Claude Code itself shares that session with your claude.ai account, as `/remote-control` always does. Control Room sends nothing there.
 - The app keeps its own settings and caches in `~/.claude-control-room/`. The only change it makes to Claude Code is the status line and hook in `~/.claude/settings.json`, and in each other account's `settings.json`. You add them with **Connect** and remove them with **Disconnect**.
 - `/model` and `/effort` also save the choice as your default for new sessions. After a change from a tile, Control Room puts your previous `model` and effort defaults back in the session's account's `settings.json`, and touches nothing else there.
@@ -588,6 +622,11 @@ The dashboard needs a way to type into the session's terminal. Install the VS Co
 - *Can't type in this terminal:* rc needs the VS Code helper, or a session that runs in `tmux`. In other terminals, type `/rename` and the name yourself, then `/remote-control`.
 - *Did not connect:* look at the session. The first time, Claude Code asks you there to confirm Remote Control.
   It also needs a claude.ai login, not an API key. On Team and Enterprise plans, an admin must turn Remote Control on first.
+
+**A folder in Projects is not connected.**
+- *Stopped:* the line under it says why. Control Room tries again by itself, and **Try now** does it at once.
+- *Asks you something:* answer it in the console that opens there. The first time, Claude Code asks whether you want Remote Control.
+- *claude.ai shows no Projects:* on Team and Enterprise plans, an Owner first turns on **Cloud sessions**, **Chat and Cowork unified** and **Project coordinator**, in this order, in the organization settings. Remote Control must be on too.
 
 **A session waits for me, but it is not in Needs you.**
 Check that **Settings → Sessions → Plain-English summaries** is on. Without it, only the words of the reply are checked.

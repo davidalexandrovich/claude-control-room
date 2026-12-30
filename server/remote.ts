@@ -16,6 +16,11 @@ export function isNamed(name: string | null, title: string): boolean {
   return name === title || (name !== null && letters(name) !== "" && letters(name) === letters(title));
 }
 
+/** Pure: whether Claude Code made the name up, from the folder and two digits, as "storefront-9a". */
+export function madeUpName(name: string | null): boolean {
+  return !name || /^\S+-[0-9a-f]{2}$/.test(name);
+}
+
 /** Pure: the name your phone shows the session under, when that is another one than here; null when they agree. */
 export function phoneName(claudeName: string | null, name: string, nameSource: string): string | null {
   const title = remoteTitle(name, nameSource);
@@ -34,6 +39,12 @@ export const CLEAR_DRAFT: [text: string, tmuxKey: string][] = [["\u0005", "C-e"]
 /** The id Claude Code keeps in the session file while Remote Control is on, or null. */
 export function bridgeIdOf(raw: unknown): string | null {
   return typeof raw === "string" && /^session_[A-Za-z0-9]+$/.test(raw) ? raw : null;
+}
+
+/** The same id in the command line of a session that `claude remote-control` started. There it can start with cse_. */
+export function bridgeIdIn(args: string): string | null {
+  const id = /\b(?:session|cse)_([A-Za-z0-9]+)/.exec(args)?.[1];
+  return id ? `session_${id}` : null;
 }
 
 export function remoteUrl(bridgeId: string | null): string | null {

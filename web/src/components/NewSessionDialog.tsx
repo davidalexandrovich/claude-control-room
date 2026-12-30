@@ -1,22 +1,14 @@
-import { FolderOpen, Plus, TerminalSquare, X } from "lucide-react";
+import { Plus, TerminalSquare, X } from "lucide-react";
 import { motion } from "motion/react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { DEFAULT_MODE, EFFORTS, MODELS, MODES } from "../../../shared/claude.ts";
 import { fillSlots, pickPrompt as pickInto, promptSlots } from "../../../shared/prompts.ts";
 import type { ActionResult, SavedPrompt, Snapshot } from "../../../shared/types.ts";
-import { folderName } from "../lib/format.ts";
-import { native } from "../lib/native.ts";
 import { api, consoleName, getState, remember, setState, startAccount, startFolder, stored, toast } from "../store.ts";
+import { FolderChoice, folderChoices, typesFirst } from "./FolderChoice.tsx";
 import { PromptChips, SavePromptButton, usePrompts } from "./Prompts.tsx";
 
 const Console = lazy(() => import("./Console.tsx"));
-
-/** Folders worth offering: the last ones you started in, then the folders your sessions work in, newest first. */
-function folderChoices(snap: Snapshot): string[] {
-  const recent = stored<string[]>("cr.recentFolders", []);
-  const fromSessions = [...snap.sessions].sort((a, b) => b.lastActivityAt - a.lastActivityAt).map((s) => s.git?.root ?? s.cwd);
-  return [...new Set([...recent, ...fromSessions])].slice(0, 20);
-}
 
 export function NewSessionDialog({ snap }: { snap: Snapshot }) {
   const choices = useMemo(() => folderChoices(snap), []);
@@ -34,7 +26,6 @@ export function NewSessionDialog({ snap }: { snap: Snapshot }) {
     folderPicked.current = true;
     setCwd(folder);
   };
-  const [typed, setTyped] = useState(choices.length === 0 && !native);
   const draft = useMemo(() => getState().draft, []);
   const [prompt, setPrompt] = useState(draft?.text ?? "");
   // Taken once: the next New session opens empty again.
@@ -135,11 +126,6 @@ export function NewSessionDialog({ snap }: { snap: Snapshot }) {
     if (s) setState({ panel: null, drawer: s.pid, selected: s.pid, typeInto: s.pid });
   }, [waiting, snap]);
 
-  const pick = async () => {
-    const path = await native?.pickFolder();
-    if (path) pickCwd(path);
-  };
-
   const canStart = !!cwd.trim() && !starting && snap.setup.tmuxReady;
   // Enter starts it, as in Claude Code; Shift+Enter is a new line. Not while an input method still composes a word.
   const enterStarts = (e: React.KeyboardEvent) => {
@@ -203,32 +189,7 @@ export function NewSessionDialog({ snap }: { snap: Snapshot }) {
                 : `${agent?.label ?? "Claude Code"} starts in Control Room. You type to it in its console here, no terminal needed.`}
             </p>
 
-            <label className="field">
-              <span className="field-label">Folder</span>
-              <div className="field-row">
-                {typed ? (
-                  <input className="input mono" placeholder="/Users/you/code/project" value={cwd} autoFocus onChange={(e) => pickCwd(e.target.value)} onKeyDown={enterStarts} />
-                ) : (
-                  <select className="select field-grow" value={cwd} onChange={(e) => pickCwd(e.target.value)}>
-                    {!choices.includes(cwd) && cwd && <option value={cwd}>{folderName(cwd)} · {cwd}</option>}
-                    {choices.map((f) => (
-                      <option key={f} value={f}>
-                        {folderName(f)} · {f}
-                      </option>
-                    ))}
-                  </select>
-                )}
-                {native ? (
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => void pick()}>
-                    <FolderOpen size={14} /> Choose…
-                  </button>
-                ) : (
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setTyped((v) => !v)}>
-                    {typed ? "Pick from list" : "Type a path"}
-                  </button>
-                )}
-              </div>
-            </label>
+            <FolderChoice choices={choices} value={cwd} onPick={pickCwd} onKeyDown={enterStarts} />
 
             {snap.setup.agents.length > 0 && !coordinatorFor && (
               <label className="field">
@@ -316,7 +277,7 @@ export function NewSessionDialog({ snap }: { snap: Snapshot }) {
                     : "What should Claude work on? Enter starts it, Shift+Enter adds a line."
                 }
                 value={prompt}
-                autoFocus={!typed && !draft}
+                autoFocus={!typesFirst(choices) && !draft}
                 onChange={(e) => setPrompt(e.target.value)}
                 onKeyDown={enterStarts}
               />

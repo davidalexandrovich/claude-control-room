@@ -41,9 +41,10 @@ import { checkForUpdate, onUpdateBuilt, startUpdate } from "./update.ts";
 import { accountDir, accountLabel, folderSetting, loadSettings, overlaps, saveSettings, settings } from "./config.ts";
 import { listWorktrees } from "./git.ts";
 import { allPrs, checkGh } from "./github.ts";
+import { changeConnection, connectedOn, connectFolder } from "./connections.ts";
 import { isTyping, resizeConsole, stopConsole, typeInConsole, watchConsole } from "./console.ts";
 import { body, DEV_ORIGINS, DIST, refusal, send, serveStatic } from "./http.ts";
-import { hostedName } from "./hosted.ts";
+import { hostedName, isConnectionName } from "./hosted.ts";
 import { NAME_PATTERN } from "../shared/hosted.ts";
 import { Monitor } from "./monitor.ts";
 import { checkNews, refreshNews, startNews } from "./news.ts";
@@ -85,6 +86,8 @@ async function cleanOldTaps(): Promise<void> {
 const USED_BY = new Set(["approve", "reject", "answer", "focus", "remote", "move", "wake", "model", "effort", "mode"]);
 // What a terminal can do; the rest would type Claude Code's keys and commands into a shell.
 const FOR_TERMINALS = new Set(["focus", "ide", "close", "rename", "place", "folder"]);
+// What a session that claude.ai started can do here. The rest goes through a session's terminal, and it has none.
+const FOR_SERVED = new Set([...FOR_TERMINALS, "dismiss"]);
 
 export async function startServer(opts: { port?: number; dev?: boolean; installUpdate?: (builtApp: string) => void } = {}): Promise<Running> {
   await mkdir(APP_DIR, { recursive: true });
@@ -113,8 +116,9 @@ export async function startServer(opts: { port?: number; dev?: boolean; installU
   };
 
   const sessionAction = async (pid: number, action: string, req: IncomingMessage): Promise<ActionResult | object | null> => {
-    const terminal = monitor.snapshot?.sessions.find((s) => s.pid === pid)?.terminal;
-    if (terminal && !FOR_TERMINALS.has(action)) return { ok: false, message: "That is a terminal, not Claude Code." };
+    const s = monitor.snapshot?.sessions.find((x) => x.pid === pid);
+    if (s?.terminal && !FOR_TERMINALS.has(action)) return { ok: false, message: "That is a terminal, not Claude Code." };
+    if (s?.served && !FOR_SERVED.has(action)) return { ok: false, message: "It was started on claude.ai. Do this there." };
     switch (action) {
       case "approve":
         return answerPermission(monitor, pid, true);
@@ -249,6 +253,8 @@ export async function startServer(opts: { port?: number; dev?: boolean; installU
 
     m = new RegExp(`^/api/console/(${NAME_PATTERN})/(input|resize|stop)$`).exec(p);
     if (m && m[2] === "stop") {
+      // It would start again: Disconnect is what stops it.
+      if (isConnectionName(m[1])) return send(res, 200, { ok: false, message: "Disconnect it in Projects." });
       const ok = await stopConsole(m[1]);
       await monitor.fresh();
       return send(res, 200, { ok, message: ok ? "Stopped" : "It had stopped already." });
@@ -287,6 +293,10 @@ export async function startServer(opts: { port?: number; dev?: boolean; installU
         return send(res, 200, await newSession(monitor, await body<Parameters<typeof newSession>[1]>(req)));
       case "/api/folders":
         return send(res, 200, await editFolder(monitor, await body<Parameters<typeof editFolder>[1]>(req)));
+      case "/api/connections/new":
+        return send(res, 200, await connectFolder(monitor, await body<Parameters<typeof connectFolder>[1]>(req)));
+      case "/api/connections":
+        return send(res, 200, await changeConnection(monitor, await body<Parameters<typeof changeConnection>[1]>(req)));
       case "/api/news/refresh":
         // It takes minutes: the answer comes at once, and the picks with a snapshot once they are in.
         void refreshNews().then((r) => !r.ok && console.warn(r.message));
@@ -399,6 +409,8 @@ export async function startServer(opts: { port?: number; dev?: boolean; installU
           // Its sessions would vanish from here, and those started here would run on with no way to reach them.
           const open = (monitor.snapshot?.sessions ?? []).filter((s) => s.account?.dir === gone?.dir).length;
           if (gone && open) return send(res, 200, { ok: false, message: `Close the ${open} session${open === 1 ? "" : "s"} on ${gone.label} first.` });
+          const [linked] = gone ? connectedOn(gone.dir) : [];
+          if (linked) return send(res, 200, { ok: false, message: `Take ${linked} off the list in Projects first: it is connected on ${gone!.label}.` });
           // Once it is out of the list, Disconnect no longer reaches it, so its settings get theirs back now.
           if (gone) {
             const out = await disconnectHome({ account: gone, dir: gone.dir });

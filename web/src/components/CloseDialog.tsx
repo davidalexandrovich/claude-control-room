@@ -130,7 +130,11 @@ function CloseSession({ s }: { s: Session }) {
           >
             <b>Close the session and release all claims</b>
             <span>
-              {s.asleep ? "It sleeps, so nothing has to stop. Its conversation stays in Claude Code's /resume." : `Stops Claude${s.jobId ? " in the background" : ""}${s.vscodeLinked ? " and closes its terminal tab" : ""}.`}{" "}
+              {s.served
+                ? "Stops Claude on this Mac. A new message on claude.ai can start it again."
+                : s.asleep
+                  ? "It sleeps, so nothing has to stop. Its conversation stays in Claude Code's /resume."
+                  : `Stops Claude${s.jobId ? " in the background" : ""}${s.vscodeLinked ? " and closes its terminal tab" : ""}.`}{" "}
               {s.claims.length
                 ? `Releases ${plural(paths, "claimed path")}${leases.length ? ` and the ${leases.join(", ")} lease${leases.length === 1 ? "" : "s"}` : ""}.`
                 : "This session holds no claims."}
@@ -138,36 +142,39 @@ function CloseSession({ s }: { s: Session }) {
           </Checkbox>
         </div>
 
-        <div className={`close-option ${!wt ? "is-muted" : ""}`}>
-          <Checkbox checked={del} disabled={!close || !canDelete} onChange={setDel}>
-            <b>
-              Delete the worktree{wt ? <span className="mono"> {folderName(wt.path)}</span> : null}
-            </b>
-            <span>{wt ? "Removes the folder. The branch stays, on GitHub and locally." : plan ? "This session does not run in a separate worktree." : "Checking the worktree…"}</span>
-          </Checkbox>
-          <div className="advice">
-            {!plan ? (
-              <Spinner />
-            ) : wt ? (
-              <>
-                <VerdictPill verdict={wt.verdict} />
-                <p className="advice-reason">{wt.reason}</p>
-                <div className="advice-facts">
-                  <span className={wt.dirty ? "tone-bad" : ""}>{plural(wt.dirty, "uncommitted change")}</span>
-                  <span className={wt.unpushed ? "tone-warn" : ""}>{plural(wt.unpushed, "unpushed commit")}</span>
-                  {wt.pr && <span>PR #{wt.pr.number} {wt.pr.state.toLowerCase()}</span>}
-                </div>
-              </>
-            ) : null}
-          </div>
-          {del && needsForce && (
-            <div className="force-confirm">
-              <Checkbox checked={force} onChange={setForce}>
-                <b className="tone-bad">Delete anyway. I read the advice above{wt && (wt.dirty || wt.unpushed) ? " and accept losing that work" : ""}.</b>
-              </Checkbox>
+        {/* Claude Code made the worktree of a session from claude.ai, and looks after it. */}
+        {!s.served && (
+          <div className={`close-option ${!wt ? "is-muted" : ""}`}>
+            <Checkbox checked={del} disabled={!close || !canDelete} onChange={setDel}>
+              <b>
+                Delete the worktree{wt ? <span className="mono"> {folderName(wt.path)}</span> : null}
+              </b>
+              <span>{wt ? "Removes the folder. The branch stays, on GitHub and locally." : plan ? "This session does not run in a separate worktree." : "Checking the worktree…"}</span>
+            </Checkbox>
+            <div className="advice">
+              {!plan ? (
+                <Spinner />
+              ) : wt ? (
+                <>
+                  <VerdictPill verdict={wt.verdict} />
+                  <p className="advice-reason">{wt.reason}</p>
+                  <div className="advice-facts">
+                    <span className={wt.dirty ? "tone-bad" : ""}>{plural(wt.dirty, "uncommitted change")}</span>
+                    <span className={wt.unpushed ? "tone-warn" : ""}>{plural(wt.unpushed, "unpushed commit")}</span>
+                    {wt.pr && <span>PR #{wt.pr.number} {wt.pr.state.toLowerCase()}</span>}
+                  </div>
+                </>
+              ) : null}
             </div>
-          )}
-        </div>
+            {del && needsForce && (
+              <div className="force-confirm">
+                <Checkbox checked={force} onChange={setForce}>
+                  <b className="tone-bad">Delete anyway. I read the advice above{wt && (wt.dirty || wt.unpushed) ? " and accept losing that work" : ""}.</b>
+                </Checkbox>
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="dialog-buttons">
           <button type="button" className="btn btn-ghost" onClick={dismiss}>

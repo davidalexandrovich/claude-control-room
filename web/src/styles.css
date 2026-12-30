@@ -210,6 +210,29 @@ p {
   background: var(--idle);
   color: #08101f;
 }
+.brand-name,
+.news-btn {
+  white-space: nowrap;
+}
+/* In a smaller window the words of the top bar's buttons go, but a screen reader still says them. Icons, counts and tips stay. */
+@media (max-width: 1380px) {
+  .topbar .pill-toggle > span:not(.pill-state) {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+}
+@media (max-width: 1180px) {
+  .topbar,
+  .brand {
+    gap: 8px;
+  }
+  .topbar .news-btn,
+  .topbar .btn-terminal,
+  .topbar .update-pill {
+    gap: 5px;
+    font-size: 0;
+  }
+}
 
 .icon-btn {
   display: inline-grid;
@@ -2300,6 +2323,9 @@ button.chip:hover {
 .state-dot.is-ok::before {
   background: var(--good);
 }
+.state-dot.is-off::before {
+  background: var(--inactive);
+}
 .select,
 .input {
   height: 32px;
@@ -3399,7 +3425,8 @@ body.is-resizing .drawer {
 .chip-folder.has-menu {
   background: rgba(255, 255, 255, 0.09);
 }
-.chip-asleep:hover:not(:disabled) {
+.chip-asleep:hover:not(:disabled),
+.chip-served:hover {
   color: var(--text);
 }
 .chip-coordinator {
@@ -4539,6 +4566,10 @@ body.is-resizing .drawer {
   color: #c9d6ff;
   border-color: rgba(122, 162, 255, 0.45);
 }
+.news-btn.is-asking {
+  color: var(--approval);
+  border-color: rgba(255, 181, 71, 0.45);
+}
 .news-dot {
   width: 6px;
   height: 6px;
@@ -4661,4 +4692,142 @@ body.is-resizing .drawer {
 }
 .news-account {
   width: auto;
+}
+
+/* ---------- projects on claude.ai (ProjectsPanel.tsx) ---------- */
+.projects-count {
+  font: 650 11px var(--mono);
+  color: var(--text-3);
+}
+.is-asking .projects-count {
+  color: inherit;
+}
+.link-list,
+.link-sessions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.link-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 14px;
+}
+.link-row {
+  padding: 12px 14px;
+  border-radius: 13px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.025);
+}
+.link-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.link-name {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.link-name b {
+  font-size: 13.5px;
+}
+.link-buttons {
+  display: flex;
+  gap: 6px;
+}
+.link-facts {
+  margin-top: 3px;
+  color: var(--text-3);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.link-why {
+  margin-top: 8px;
+  color: var(--warn);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.link-ask {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.22);
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+.link-ask > span {
+  flex: 1;
+}
+.link-sessions {
+  margin-top: 8px;
+}
+.link-sessions button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.link-sessions button:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+.link-session {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.link-sessions .muted {
+  flex: none;
+  margin-left: auto;
+}
+.field-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0 10px;
+}
+.link-option {
+  margin-top: 6px;
+}
+.link-go {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin-top: 12px;
+}
+.link-go p,
+.link-steps,
+.link-notes {
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+.link-go p {
+  flex: 1;
+}
+.link-steps {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  line-height: 1.7;
+}
+.link-steps b {
+  color: var(--text);
+}
+.link-notes {
+  margin-top: 12px;
+  color: var(--text-3);
 }

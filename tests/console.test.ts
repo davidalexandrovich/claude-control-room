@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, utimesS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { openTarget, targetName } from "../shared/ides.ts";
+import { openTarget, targetPlace } from "../shared/ides.ts";
 import type { Session } from "../shared/types.ts";
 
 const home = mkdtempSync(join(tmpdir(), "cr-home-"));
@@ -182,7 +182,7 @@ describe("hosted sessions", () => {
   it("opens a session that runs here in its console", () => {
     const t = openTarget({ tmux: "cr-0a1b2c3d:@0.%0", ide: null, hosted: true }, "pycharm");
     expect(t).toEqual({ kind: "console" });
-    expect(targetName(t)).toBe("console");
+    expect(targetPlace(t)).toBe("in console");
     expect(openTarget({ tmux: "dev:@0.%0", ide: null, hosted: false }, "pycharm")).toEqual({ kind: "tmux" });
   });
 });

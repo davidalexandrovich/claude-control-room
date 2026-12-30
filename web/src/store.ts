@@ -1,12 +1,12 @@
 import { type MouseEvent, useSyncExternalStore } from "react";
 import { hostedName } from "../../shared/hosted.ts";
-import { ideName, openTarget, targetName } from "../../shared/ides.ts";
+import { ideName, openTarget, targetPlace } from "../../shared/ides.ts";
 import { groupOf } from "../../shared/state.ts";
 import type { ActionResult, Group, SavedPrompt, Session, Snapshot } from "../../shared/types.ts";
 import { CARDS } from "./lib/cards.ts";
 
 export type Filter = "all" | Group;
-export type Panel = "settings" | "worktrees" | "new" | "keys" | "jump" | "news" | null;
+export type Panel = "settings" | "worktrees" | "new" | "keys" | "jump" | "news" | "projects" | null;
 
 export interface Toast {
   id: number;
@@ -44,6 +44,7 @@ export interface State {
   newFolderAt: { x: number; y: number } | null; // the side list's right-click menu, which makes a folder, where it opened
   renamingFolder: string | null; // the folder whose name is being edited, in its header
   coordinatorFor: string | null; // the folder New session starts a coordinator for, while it does
+  projectsFor: string | null; // the folder the Projects panel was opened from, while it shows
   newsSeen: string; // the date of the AI news last opened, so the button shows a dot for a newer day's
 }
 
@@ -98,6 +99,7 @@ let state: State = {
   newFolderAt: null,
   renamingFolder: null,
   coordinatorFor: null,
+  projectsFor: null,
   newsSeen: stored("cr.newsSeen", ""),
   // The wall shows the cards as chips only. The old one-switch fold carries over as every card folded.
   ovHidden: VIEW.wallOnly ? [...CARDS] : stored<string[]>("cr.ovHidden", stored("cr.overviewCollapsed", false) ? [...CARDS] : []),
@@ -141,9 +143,9 @@ export function toggleMark(pid: number): void {
   setState((st) => ({ marked: st.marked.includes(pid) ? st.marked.filter((p) => p !== pid) : [...st.marked, pid] }));
 }
 
-/** Where "Open in …" takes this session, by name: "PyCharm", "VS Code" or "Terminal". The server decides the same way. */
-export function useOpenName(s: Session): string {
-  return useStore((st) => targetName(openTarget(s, st.snapshot?.settings.ide ?? "vscode")));
+/** Where "Open …" takes this session, in words: "in PyCharm", "in Terminal", "on claude.ai". The server decides the same way. */
+export function useOpenPlace(s: Session): string {
+  return useStore((st) => targetPlace(openTarget(s, st.snapshot?.settings.ide ?? "vscode")));
 }
 
 /** The IDE from Settings, where a session's folder opens. */
@@ -172,7 +174,7 @@ export function opensHere(s: Session): boolean {
   return openTarget(s, "vscode").kind === "console";
 }
 
-/** Opens the session where you can type into it: in its console here, or in its own terminal. */
+/** Opens the session where you can type into it: in its console here, in its own terminal, or on claude.ai. */
 export function openSession(s: Session): void {
   if (!opensHere(s)) return void act(`${s.pid}:focus`, `/api/sessions/${s.pid}/focus`, {}, true);
   showConsole(s.pid);

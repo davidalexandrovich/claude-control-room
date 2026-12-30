@@ -4,8 +4,10 @@ import { openTarget } from "../shared/ides.ts";
 import type { AccountRef, ActionResult, ClosePlan, CloseRequest, Session, WorktreeReport } from "../shared/types.ts";
 import { accountByDir, homeDir } from "./homes.ts";
 import { chromeArgs, chromeProfiles, profileOf } from "./chrome.ts";
+import { currentAccount } from "./account.ts";
 import { endClaim, forgetClaims, repoClaims } from "./claims.ts";
 import { accountFolder, folderSetting, settings } from "./config.ts";
+import { connectionsFollow } from "./connections.ts";
 import { git, listWorktrees } from "./git.ts";
 import { prForBranch, type PrRow } from "./github.ts";
 import { stopConsole } from "./console.ts";
@@ -333,9 +335,11 @@ export async function editFolder(
       if (!to) return { ok: false, message: "Type a folder name first." };
       const into = to !== name && folderNames().includes(to);
       await renameFolder(name, to);
+      await connectionsFollow(name, to);
       message = into ? `“${name}” joined “${to}”` : `Renamed to “${to}”`;
     } else if (b.remove === true) {
       await removeFolder(name);
+      await connectionsFollow(name, null);
       message = `Removed “${name}”. Its sessions are still here.`;
     } else if (b.shift === -1 || b.shift === 1) {
       await shiftFolder(name, b.shift);
@@ -362,6 +366,7 @@ export async function focusSession(monitor: Monitor, pid: number): Promise<Actio
   const target = openTarget(s, chosenIde(settings().ide));
   // The page opens the console itself; this answers a menu or a keyboard shortcut that asked the server.
   if (target.kind === "console") return s.hosted ? { ok: true, message: "Its console is in Control Room." } : wakeSession(monitor, pid);
+  if (target.kind === "web") return openUrl(s.remoteUrl ?? "https://claude.ai/code", currentAccount(s.account?.dir ?? null).email);
   if (target.kind === "tmux") {
     launch("open", ["-a", "Terminal"]);
     return { ok: true, message: `It runs in tmux (${(s.tmux ?? "").split(":")[0]}).` };
@@ -411,6 +416,7 @@ export async function renameSession(monitor: Monitor, pid: number, raw: unknown)
   await monitor.fresh();
   if (!name) return { ok: true, message: "Name cleared" };
   if (!s.remoteUrl) return { ok: true, message: `Renamed to “${name}”` };
+  if (s.served) return { ok: true, message: `Renamed to “${name}” here. claude.ai keeps its own name for it.` };
   return { ok: true, message: told ? `Renamed to “${name}”, on your phone too` : `Renamed to “${name}” here. Click its phone button to rename it on your phone too.` };
 }
 
@@ -651,7 +657,8 @@ export async function worktreeReportFor(monitor: Monitor, s: Session): Promise<W
 export async function closePlan(monitor: Monitor, pid: number): Promise<ClosePlan | null> {
   const s = find(monitor, pid);
   if (!s) return null;
-  return { pid, claims: s.claims, worktree: await worktreeReportFor(monitor, s) };
+  // Claude Code made the worktree of a session from claude.ai, and looks after it.
+  return { pid, claims: s.claims, worktree: s.served ? null : await worktreeReportFor(monitor, s) };
 }
 
 export async function closeSession(monitor: Monitor, pid: number, req: CloseRequest): Promise<ActionResult> {
@@ -665,7 +672,7 @@ export async function closeSession(monitor: Monitor, pid: number, req: CloseRequ
     return { ok: true, message: "Terminal closed" };
   }
   const log: string[] = [];
-  const report = req.deleteWorktree ? await worktreeReportFor(monitor, s) : null;
+  const report = req.deleteWorktree && !s.served ? await worktreeReportFor(monitor, s) : null;
   if (req.deleteWorktree) {
     if (!report) return { ok: false, message: "This session is not in a worktree that can be deleted." };
     if (report.verdict === "in-use" || report.verdict === "main") return { ok: false, message: report.reason };

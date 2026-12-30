@@ -27,7 +27,7 @@ import { claudeCommand, isEffort, isMode, isModel, modeName, modelAlias } from "
 import { movedFolder, wallDrop } from "../shared/folders.ts";
 import { closedSummary, liveMarks } from "../shared/marks.ts";
 import { localDate, newsDue, parseNews, sourceOf } from "../shared/news.ts";
-import { isIdeId, openTarget, targetName } from "../shared/ides.ts";
+import { isIdeId, openTarget, targetPlace } from "../shared/ides.ts";
 import { commandOf, KEY_GROUPS, KEYS, sessionKeyOf } from "../web/src/lib/keys.ts";
 import { fitWall, TILE_MIN_H, TILE_MIN_W } from "../web/src/lib/layout.ts";
 import { allHidden, cardColumns, dragGap } from "../web/src/lib/cards.ts";
@@ -834,8 +834,8 @@ describe("Open in", () => {
     expect(openTarget({ tmux: "work:1.0", ide: null }, "pycharm")).toEqual({ kind: "tmux" });
     expect(openTarget({ tmux: null, ide: "pycharm" }, "vscode")).toEqual({ kind: "ide", ide: "pycharm" });
     expect(openTarget({ tmux: null, ide: null }, "zed")).toEqual({ kind: "ide", ide: "zed" });
-    expect(targetName({ kind: "tmux" })).toBe("Terminal");
-    expect(targetName({ kind: "ide", ide: "intellij" })).toBe("IntelliJ IDEA");
+    expect(targetPlace({ kind: "tmux" })).toBe("in Terminal");
+    expect(targetPlace({ kind: "ide", ide: "intellij" })).toBe("in IntelliJ IDEA");
   });
 
   it("refuses a missing folder, and a folder outside git in a JetBrains IDE", async () => {

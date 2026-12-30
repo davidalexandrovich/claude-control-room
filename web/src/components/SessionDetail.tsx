@@ -1,4 +1,4 @@
-import { AppWindow, ArrowDownToLine, CodeXml, FolderOpen, GitPullRequest, Moon, PictureInPicture2, SquareKanban, SquareTerminal, X } from "lucide-react";
+import { AppWindow, ArrowDownToLine, CodeXml, FolderOpen, GitPullRequest, Globe, Moon, PictureInPicture2, SquareKanban, SquareTerminal, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { ideName } from "../../../shared/ides.ts";
 import { lookOf, sleepRefusal } from "../../../shared/state.ts";
@@ -7,8 +7,8 @@ import { duration, folderName, gigabytes, money, startedLabel } from "../lib/for
 import { withKey } from "../lib/keys.ts";
 import { popoutSession } from "../lib/native.ts";
 import { putToSleep } from "../lib/sessionActions.ts";
-import { act, api, closeName, consoleName, getState, openInIde, openSession, opensHere, setState, showConsole, useIdeName, useOpenName, useStore } from "../store.ts";
-import { AccountChip, AskCard, NameEditor, openUrl, PrChip, RemoteButton, RenameButton } from "./Monitor.tsx";
+import { act, api, closeName, consoleName, getState, openInIde, openSession, opensHere, setState, showConsole, useIdeName, useOpenPlace, useStore } from "../store.ts";
+import { AccountChip, AskCard, NameEditor, openUrl, PrChip, RemoteButton, RenameButton, ServedChip } from "./Monitor.tsx";
 import { Since, StateMark, useNow } from "./Primitives.tsx";
 import { TuneChips } from "./Tuning.tsx";
 import { dragFrom, keepSizes, setConsoleHeight, setDrawerWidth } from "../lib/resize.ts";
@@ -131,6 +131,18 @@ function OpenHere({ s }: { s: Session }) {
   );
 }
 
+/** For a session that claude.ai started on this Mac: it has no console, here or in any terminal. */
+function ServedNote() {
+  return (
+    <div className="move-card">
+      <div className="move-text">
+        <b>You type to it on claude.ai</b>
+        <span>claude.ai started it on this Mac, for a project or from your phone. It works with your files and tools here.</span>
+      </div>
+    </div>
+  );
+}
+
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="dl-row">
@@ -185,7 +197,7 @@ export function SessionDetail({ s, variant }: { s: Session; variant: "drawer" | 
   const g = s.git;
   const [showClaims, setShowClaims] = useState(false);
   const renaming = useStore((st) => st.renaming === s.pid);
-  const openIn = useOpenName(s);
+  const place = useOpenPlace(s);
   const ide = useIdeName();
   const tmuxName = consoleName(s);
   const typeInto = useStore((st) => st.typeInto === s.pid);
@@ -200,15 +212,17 @@ export function SessionDetail({ s, variant }: { s: Session; variant: "drawer" | 
   const sleeping = useStore((st) => !!st.busy[`${s.pid}:sleep`]);
   const where = s.asleep
     ? "Nothing now: it sleeps"
-    : tmuxName
-      ? "Control Room"
-      : opensHere(s)
-        ? "the background"
-        : s.tmux
-          ? `tmux ${s.tmux.split(":")[0]}`
-          : s.ide
-            ? `${ideName(s.ide)} terminal${s.vscodeLinked ? " (linked)" : ""}`
-            : "Terminal";
+    : s.served
+      ? "this Mac, for claude.ai"
+      : tmuxName
+        ? "Control Room"
+        : opensHere(s)
+          ? "the background"
+          : s.tmux
+            ? `tmux ${s.tmux.split(":")[0]}`
+            : s.ide
+              ? `${ideName(s.ide)} terminal${s.vscodeLinked ? " (linked)" : ""}`
+              : "Terminal";
   const head = (
     <div className={`detail-head ${compact ? "is-compact" : ""}`}>
       <div className="detail-status">
@@ -217,6 +231,7 @@ export function SessionDetail({ s, variant }: { s: Session; variant: "drawer" | 
         <span className="detail-status-time">
           {s.asleep && "· asleep "}· <Since at={a.since} />
         </span>
+        <ServedChip s={s} />
         <AccountChip s={s} />
         {variant === "drawer" && (
           <button type="button" className="icon-btn detail-close" aria-label="Close details" data-tip={withKey("Close details", "back")} data-tip-side="bottom" onClick={() => setState({ drawer: null })}>
@@ -247,10 +262,10 @@ export function SessionDetail({ s, variant }: { s: Session; variant: "drawer" | 
     <div className="detail-actions">
       {!opensHere(s) && (
         <button type="button" className="btn btn-primary" onClick={() => openSession(s)}>
-          <CodeXml size={15} /> Open in {openIn}
+          {s.served ? <Globe size={15} /> : <CodeXml size={15} />} Open {place}
         </button>
       )}
-      {opensHere(s) && (
+      {(opensHere(s) || s.served) && (
         <button type="button" className="btn btn-ghost" data-tip={withKey("Open its folder, to see the changes", "ide")} onClick={() => void openInIde(s)}>
           <CodeXml size={15} /> Open in {ide}
         </button>
@@ -437,7 +452,7 @@ export function SessionDetail({ s, variant }: { s: Session; variant: "drawer" | 
 
         {!tmuxName && (
           <>
-            {opensHere(s) ? <OpenHere s={s} /> : <MoveHere s={s} />}
+            {s.served ? <ServedNote /> : opensHere(s) ? <OpenHere s={s} /> : <MoveHere s={s} />}
             <h4 className="detail-section">Conversation</h4>
             <Conversation pid={s.pid} />
           </>

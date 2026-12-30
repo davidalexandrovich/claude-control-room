@@ -23,6 +23,7 @@ export interface SessionFile extends StatusFile {
   nameSource: string | null;
   tmux: string | null;
   bridgeSessionId: string | null; // set while Remote Control is on
+  promptedAt: number | null; // when it got its last message; null before the first
   account: AccountRef | null; // the account whose config folder holds the file; null for ~/.claude
   jobId: string | null; // of a session in the background: what `claude attach` opens
   parkedJobId: string | null; // in a terminal's file: the background session its conversation moved to
@@ -113,6 +114,7 @@ export function parseSessionFile(text: string, account: AccountRef | null): Sess
     statusUpdatedAt: time(d.statusUpdatedAt),
     tmux: text_(d.tmux),
     bridgeSessionId: bridgeIdOf(d.bridgeSessionId),
+    promptedAt: time(d.promptedAt),
     account,
     jobId: jobIdOf(d.jobId),
     parkedJobId: jobIdOf(d.parkedJobId),

@@ -11,6 +11,7 @@ export type What = "model" | "effort" | "mode";
 /** Why `what` can't change from here right now, or null. The server checks again; this says it before you pick. */
 export function blocked(s: Session, what: What): string | null {
   if (s.asleep) return "It sleeps. Wake it first.";
+  if (s.served) return "It was started on claude.ai. Change this there.";
   if (s.jobId && !s.tmux && !s.vscodeLinked) return "It runs in the background. Open its console first.";
   if (what === "mode" ? !s.tmux : !s.tmux && !s.vscodeLinked) {
     return what === "mode" && s.vscodeLinked
