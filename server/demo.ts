@@ -8,10 +8,10 @@ import { isEffort, isMode, modeName, MODELS } from "../shared/claude.ts";
 import { keyBetween } from "./order.ts";
 import { byFolder, movedFolder } from "../shared/folders.ts";
 import { cleanFolder } from "./folders.ts";
-import { ideName, isIdeId, openTarget, targetName } from "../shared/ides.ts";
+import { ideName, isIdeId, openTarget, targetPlace } from "../shared/ides.ts";
 import { withPrompt } from "../shared/prompts.ts";
 import { withAgent } from "../shared/agents.ts";
-import type { ActionResult, Session, Settings, Snapshot, WorktreeReport } from "../shared/types.ts";
+import type { ActionResult, Connection, Session, Settings, Snapshot, WorktreeReport } from "../shared/types.ts";
 import { phoneButton } from "../shared/phone.ts";
 import { sleepRefusal } from "../shared/state.ts";
 import { demoClosePlan, DEMO_DEFAULT_COUNT, demoMemory, demoSnapshot, demoWorktrees } from "./demo-data.ts";
@@ -50,6 +50,17 @@ export async function startDemo(opts: { port?: number; sessions?: number } = {})
     if (!scan) scans.set(repo, (scan = { reports: demoWorktrees(repo, snap.sessions, Date.now()), finishedAt: Date.now() }));
     return scan;
   };
+  const link = (id: string, change: Partial<Connection> | null) => {
+    snap = { ...snap, connections: snap.connections.flatMap((c) => (c.id !== id ? [c] : change ? [{ ...c, ...change }] : [])) };
+    publish();
+  };
+  /** A moment later it is connected, as in the app, unless you turned it off meanwhile. */
+  const connects = (id: string) => {
+    link(id, { state: "starting", since: Date.now(), detail: null, retryAt: null });
+    setTimeout(() => {
+      if (snap.connections.some((c) => c.id === id && c.state === "starting")) link(id, { state: "connected", since: Date.now(), memoryMb: 640 });
+    }, 1500).unref();
+  };
   const known = (repo: unknown) => typeof repo === "string" && snap.sessions.some((s) => s.git?.mainRoot === repo);
 
   async function sessionAction(pid: number, action: string, req: IncomingMessage): Promise<ActionResult | null> {
@@ -71,7 +82,7 @@ export async function startDemo(opts: { port?: number; sessions?: number } = {})
         return { ok: true, message: `Answered “${option.label}”` };
       }
       case "focus":
-        return { ok: true, message: `In the app, this opens the session in ${targetName(openTarget(s, snap.settings.ide))}.` };
+        return { ok: true, message: `In the app, this opens the session ${targetPlace(openTarget(s, snap.settings.ide))}.` };
       case "ide":
         return { ok: true, message: `In the app, this opens its folder in ${ideName(snap.settings.ide)}.` };
       case "close":
@@ -189,6 +200,47 @@ export async function startDemo(opts: { port?: number; sessions?: number } = {})
         return send(res, 200, { ok: false, message: "In the app, this pulls the new commits, builds Control Room again and restarts it." });
       case "/api/sessions/new":
         return send(res, 200, { ok: false, message: "In the app, this starts Claude Code in the folder you pick, with a console here." });
+      case "/api/connections/new": {
+        const b = await body<{ cwd?: unknown; account?: unknown; worktrees?: unknown; folder?: unknown }>(req);
+        const cwd = typeof b.cwd === "string" ? b.cwd.trim().replace(/\/+$/, "") : "";
+        if (!cwd.startsWith("/") && !cwd.startsWith("~")) return send(res, 200, { ok: false, message: "Pick a folder that exists." });
+        const name = cwd.split("/").at(-1);
+        const had = snap.connections.find((c) => c.cwd === cwd);
+        if (had && had.state !== "off") return send(res, 200, { ok: false, message: `${name} is connected already.`, id: had.id });
+        const id = had?.id ?? randomUUID().slice(0, 8);
+        const account = snap.otherAccounts.find((a) => a.dir === b.account);
+        const c: Connection = {
+          id,
+          console: `crp-${id}`,
+          cwd,
+          account: account ? { label: account.label, dir: account.dir } : null,
+          worktrees: b.worktrees !== false,
+          folder: typeof b.folder === "string" && snap.folders.includes(b.folder) ? b.folder : null,
+          state: "starting",
+          since: Date.now(),
+          detail: null,
+          retryAt: null,
+          sessions: [],
+          memoryMb: null,
+        };
+        snap = { ...snap, connections: [...snap.connections.filter((x) => x.id !== id), c] };
+        connects(id);
+        return send(res, 200, { ok: true, message: `Connecting ${name}…`, id });
+      }
+      case "/api/connections": {
+        const b = await body<{ id?: unknown; on?: unknown; remove?: unknown }>(req);
+        const c = snap.connections.find((x) => x.id === b.id);
+        if (!c) return send(res, 200, { ok: false, message: "That folder is not in the list any more." });
+        const name = c.cwd.split("/").at(-1);
+        if (b.on === true) {
+          connects(c.id);
+          return send(res, 200, { ok: true, message: `Connecting ${name}…` });
+        }
+        // Its sessions stop with it.
+        snap = { ...snap, sessions: snap.sessions.filter((s) => !c.sessions.includes(s.pid)) };
+        link(c.id, b.remove === true ? null : { state: "off", since: Date.now(), sessions: [], memoryMb: null });
+        return send(res, 200, { ok: true, message: b.remove === true ? `Took ${name} off the list` : `Disconnected ${name}` });
+      }
       case "/api/news/refresh":
         // A short pretend run: the sample picks stay.
         snap = { ...snap, news: { ...snap.news, running: true } };

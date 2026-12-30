@@ -8,11 +8,13 @@ import { homeDir, homes, projectsDir } from "./homes.ts";
 import { deriveActivity, lastReply, type Reading } from "./activity.ts";
 import { asleepFiles, dropSleeper, sleeperOf, wakingIn } from "./asleep.ts";
 import { claimsOf, repoClaims } from "./claims.ts";
+import { connectionList, folderOfConnection, followConnections, type Served, servedSessions } from "./connections.ts";
 import { publicSettings, settings } from "./config.ts";
 import { gitInfo, workingGit } from "./git.ts";
 import { ghReady, openSince, prByNumber, prForBranch, refreshRepo } from "./github.ts";
-import { type HostedPane, hostedName, hostedPanes, isAgentName, isTerminalName, screenLines, tmuxReady } from "./hosted.ts";
+import { type HostedPane, hostedName, hostedPanes, isAgentName, isConnectionName, isTerminalName, screenLines, tmuxReady } from "./hosted.ts";
 import { agentActivity, allAgents } from "../shared/agents.ts";
+import { isSettled } from "../shared/state.ts";
 import { agentChoices } from "./agents.ts";
 import { agentUsages } from "./agent-usage.ts";
 import { byFolder } from "../shared/folders.ts";
@@ -25,7 +27,7 @@ import { pace } from "./pace.ts";
 import { HOME, SUMMARIZER_CWD } from "./paths.ts";
 import { powerState } from "./power.ts";
 import { basename, isAlive, isClaudeComm, processTable, sleep, type ProcRow } from "./proc.ts";
-import { phoneName, remoteUrl } from "./remote.ts";
+import { madeUpName, phoneName, remoteUrl } from "./remote.ts";
 import { oneProcessEach, readJobs, readSessionFiles, type SessionFile } from "./session-files.ts";
 import { findStoryId, shortcutReady, story as storyFor } from "./shortcut.ts";
 import { defaultEffort, latestUsages, readPermission, readTap, statusLineState } from "./statusline.ts";
@@ -164,6 +166,9 @@ export class Monitor {
   files = new Map<number, SessionFile>();
   private carried = new Set<string>(); // session ids that got the name and folder of their terminal's old one
   private hosted: HostedPane[] = []; // tmux sessions on Control Room's own server
+  private served = new Map<number, Served>(); // the sessions that claude.ai started here, by pid
+  private placed = new Set<string>(); // the ones of those that were put in their connection's folder, or left out of it
+  private startedAt = Date.now();
   private commands = new Map<string, { command: string | null; since: number }>(); // what each terminal runs, since when
   // What each agent's screen showed, when it last moved, since when it has been moving, and whether it has worked yet.
   private screens = new Map<string, { text: string; changedAt: number; movingSince: number; worked: boolean }>();
@@ -218,6 +223,7 @@ export class Monitor {
     const cfg = settings();
     // Asked every time: a terminal there has no session file to tell of it. When tmux can't answer, the last answer
     // stands, so a console stays open.
+    const askedAt = Date.now();
     const [files, jobs, hosted] = await Promise.all([readSessionFiles(), readJobs(), hostedPanes()]);
     this.hosted = hosted ?? this.hosted;
     const procs = await this.readProcs(files);
@@ -227,14 +233,22 @@ export class Monitor {
       this.effortDefaults = new Map(await Promise.all(all.map(async (h) => [h.dir, await defaultEffort(h.dir)] as const)));
       this.effortReadAt = Date.now();
     }
+    await followConnections(hosted, askedAt);
+    this.served = await servedSessions(files, procs, this.hosted);
     const running = oneProcessEach(
-      files.filter((f) => {
-        const p = procs.get(f.pid);
-        if (!p || !isClaudeComm(p.comm)) return false;
-        if (f.kind !== "interactive" && !(f.kind === "bg" && f.jobId)) return false;
-        if (f.cwd.startsWith(SUMMARIZER_CWD)) return false;
-        return f.entrypoint === "cli" || (cfg.includeIdePanel && f.entrypoint === "claude-vscode");
-      }),
+      files
+        // The program that serves claude.ai runs in a tmux session here. Its sessions name that one, but have no
+        // terminal: what is typed there goes to the program.
+        .map((f) => (this.served.has(f.pid) ? { ...f, tmux: null } : f))
+        .filter((f) => {
+          const p = procs.get(f.pid);
+          if (!p || !isClaudeComm(p.comm)) return false;
+          if (f.cwd.startsWith(SUMMARIZER_CWD)) return false;
+          if (this.served.has(f.pid)) return true;
+          if (isConnectionName(f.tmux ?? "")) return false; // that program itself
+          if (f.kind !== "interactive" && !(f.kind === "bg" && f.jobId)) return false;
+          return f.entrypoint === "cli" || (cfg.includeIdePanel && f.entrypoint === "claude-vscode");
+        }),
     );
     // One that sleeps has no process, but keeps its tile. Once it runs again, wherever you woke it, it is awake.
     for (const f of running) {
@@ -258,6 +272,14 @@ export class Monitor {
         await carryOver(f.wasSessionId, f.sessionId).catch(() => {});
       }
     }
+    // One that claude.ai started goes in its connection's folder, once: you may take it out again.
+    for (const f of running) {
+      const connection = this.served.get(f.pid)?.connection;
+      if (!connection || this.placed.has(f.sessionId)) continue;
+      this.placed.add(f.sessionId);
+      const folder = folderOfConnection(connection);
+      if (folder && !folderOf(f.sessionId) && f.startedAt > this.startedAt - 60_000) void setFolder(f.sessionId, folder).catch(() => {});
+    }
     this.files = new Map(live.map((f) => [f.pid, f]));
     for (const pid of [...this.transcripts.keys()]) if (!this.files.has(pid)) this.transcripts.delete(pid);
 
@@ -275,15 +297,27 @@ export class Monitor {
     // By folder; in each, the one you used last comes first, or where you dropped it. Claude's own work does not count,
     // so the order holds still while sessions run.
     const folders = folderNames();
-    const list = sessions.filter((s): s is Session => s !== null).sort(byFolder(folders));
+    const list = sessions
+      .filter((s): s is Session => s !== null)
+      // Each connected folder has one ready for your first message. Before that there is nothing to see in it.
+      .filter((s) => !(s.served && isSettled(s) && !s.chat.length && !s.firstPrompt && !this.files.get(s.pid)?.promptedAt))
+      .sort(byFolder(folders));
+    const byConnection = new Map<string, number[]>();
+    for (const s of list) {
+      const id = this.served.get(s.pid)?.connection;
+      if (id) byConnection.set(id, [...(byConnection.get(id) ?? []), s.pid]);
+    }
+    const connections = connectionList(this.hosted, children, byConnection);
+    // What a connection uses includes its sessions.
+    const others = list.filter((s) => !connections.some((c) => c.sessions.includes(s.pid)));
 
-    const [usages, connections] = await Promise.all([latestUsages(all), Promise.all(all.map((h) => statusLineState(h.dir)))]);
-    const connection = connections[0];
+    const [usages, statusLines] = await Promise.all([latestUsages(all), Promise.all(all.map((h) => statusLineState(h.dir)))]);
+    const connection = statusLines[0];
     const otherAccounts: OtherAccount[] = all.slice(1).map((h, i) => ({
       ...currentAccount(h.dir),
       ...h.account!,
       usage: usages[i + 1],
-      connected: connections[i + 1].statusLine === "installed" && connections[i + 1].hooks,
+      connected: statusLines[i + 1].statusLine === "installed" && statusLines[i + 1].hooks,
     }));
     const windows = bridgeConnected();
     const [agentList, agentUsage, servers] = await Promise.all([agentChoices(), agentUsages(), mcpServers(all.map((h) => h.dir))]);
@@ -296,8 +330,9 @@ export class Monitor {
       otherAccounts,
       folders,
       coordinated: folders.filter((f) => coordinatorOf(f)),
+      connections,
       power: powerState(),
-      memory: memoryState(sumOf(list.map((s) => s.memoryMb)), running.map((f) => f.workPid), children),
+      memory: memoryState(sumOf([...others, ...connections].map((s) => s.memoryMb)), running.map((f) => f.workPid), children),
       setup: {
         statusLine: connection.statusLine,
         hooks: connection.hooks,
@@ -336,6 +371,7 @@ export class Monitor {
     const shellPid = proc?.ppid ?? 0;
     const tab = tabName(terminalName(shellPid));
     const saved = await savedName(f.sessionId);
+    const served = this.served.get(f.pid) ?? null;
 
     let pr = null;
     if (git?.remote) {
@@ -397,7 +433,8 @@ export class Monitor {
     const [name, nameSource] = pickName({
       tab,
       saved,
-      custom: t?.agentName ?? null,
+      // Its name on claude.ai, so you find it again there.
+      custom: (served && !madeUpName(f.name) ? f.name : null) ?? t?.agentName ?? null,
       title,
       story: ticket,
       headline: ai?.headline ?? null,
@@ -463,18 +500,19 @@ export class Monitor {
       contextPercent: tap?.contextPercent ?? null,
       costUsd: tap?.costUsd ?? t?.costUsd ?? null,
       repoName: git ? basename(git.mainRoot) : basename(cwd),
-      ide: f.tmux ? null : hostIde(f.pid, procs),
+      ide: f.tmux || served ? null : hostIde(f.pid, procs),
       vscodeLinked: windowFor(shellPid) !== null,
       transcriptPath: path,
       tmux: f.tmux,
       hosted: this.hosted.some((p) => p.name === hostedName(f.tmux)),
-      remoteUrl: remoteUrl(f.bridgeSessionId),
-      remoteName: f.bridgeSessionId && !f.broken ? phoneName(f.name, name, nameSource) : null,
+      remoteUrl: served?.url ?? remoteUrl(f.bridgeSessionId),
+      remoteName: f.bridgeSessionId && !f.broken && !served ? phoneName(f.name, name, nameSource) : null,
       terminal: null,
       agent: null,
       account: f.account,
       asleep: f.asleep,
       jobId: f.jobId,
+      served: served !== null,
       memoryMb: f.asleep ? null : memoryOf([f.pid, f.workPid], children),
     };
   }
@@ -573,6 +611,7 @@ export class Monitor {
       account: null,
       asleep: false,
       jobId: null,
+      served: false,
       memoryMb: null,
     };
   }

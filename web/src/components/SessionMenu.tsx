@@ -8,6 +8,7 @@ import {
   Copy,
   FolderOpen,
   GitPullRequest,
+  Globe,
   MailCheck,
   MonitorDown,
   Moon,
@@ -40,7 +41,7 @@ import {
   showInFinder,
   toPhone,
 } from "../lib/sessionActions.ts";
-import { act, closeName, openInIde, openSession, opensHere, setState, showConsole, useIdeName, useOpenName, useStore } from "../store.ts";
+import { act, closeName, openInIde, openSession, opensHere, setState, showConsole, useIdeName, useOpenPlace, useStore } from "../store.ts";
 import { FolderPicker } from "./Folders.tsx";
 import { NameEditor, openUrl } from "./Monitor.tsx";
 import { StateMark } from "./Primitives.tsx";
@@ -140,7 +141,7 @@ function Menu({ s, x, y }: { s: Session; x: number; y: number }) {
   const busy = useStore((st) => st.busy);
   const order = useStore((st) => st.snapshot?.sessions);
   const tmuxReady = useStore((st) => st.snapshot?.setup.tmuxReady ?? false);
-  const openIn = useOpenName(s);
+  const place = useOpenPlace(s);
   const ide = useIdeName();
   const a = s.activity;
   const close = () => setState({ menu: null });
@@ -268,12 +269,12 @@ function Menu({ s, x, y }: { s: Session; x: number; y: number }) {
 
       <div className="ctx-group">
         <Item
-          icon={opensHere(s) ? <SquareTerminal size={14} /> : <CodeXml size={14} />}
-          label={s.terminal ? "Type in it" : s.asleep ? "Wake it and type in its console" : opensHere(s) ? "Type in its console" : `Open in ${openIn}`}
+          icon={opensHere(s) ? <SquareTerminal size={14} /> : s.served ? <Globe size={14} /> : <CodeXml size={14} />}
+          label={s.terminal ? "Type in it" : s.asleep ? "Wake it and type in its console" : opensHere(s) ? "Type in its console" : `Open ${place}`}
           keys="open"
           onClick={run(() => openSession(s))}
         />
-        {s.hosted && <Item icon={<CodeXml size={14} />} label={`Open in ${ide}`} keys="ide" tip="Open its folder, to see the changes" onClick={run(() => openInIde(s))} />}
+        {(s.hosted || s.served) && <Item icon={<CodeXml size={14} />} label={`Open in ${ide}`} keys="ide" tip="Open its folder, to see the changes" onClick={run(() => openInIde(s))} />}
         <Item icon={<PanelRight size={14} />} label="Show details" keys="details" onClick={run(() => showDetails(s))} />
         <Item icon={<PictureInPicture2 size={14} />} label="Pop out to its own window" keys="popout" onClick={run(() => popoutSession(s.pid))} />
         <Item
@@ -323,7 +324,7 @@ function Menu({ s, x, y }: { s: Session; x: number; y: number }) {
           <Item icon={<AppWindow size={14} />} label="Open artifact" tip={s.artifacts[0].title ?? undefined} onClick={run(() => openUrl(s.artifacts[0].url, { pid: s.pid }))} />
         )}
         <Item icon={<FolderOpen size={14} />} label="Show folder in Finder" keys="finder" onClick={run(() => showInFinder(s))} />
-        {!opensHere(s) && tmuxReady && (
+        {!opensHere(s) && !s.served && tmuxReady && (
           <Item
             icon={<MonitorDown size={14} />}
             label="Move here"

@@ -108,6 +108,28 @@ describe("demo server", () => {
     await post("/api/settings", { ide: "vscode" });
   });
 
+  it("connects a folder to claude.ai, and stops its sessions when you disconnect it", async () => {
+    const send = async (path: string, body: unknown) => (await (await post(path, body)).json()) as { ok: boolean; message: string; id?: string };
+    const { connections, sessions } = await snapshot();
+    const [on, off] = connections;
+    expect([on.state, off.state]).toEqual(["connected", "off"]);
+    const thread = sessions.find((s) => s.served)!;
+    expect(on.sessions).toEqual([thread.pid]);
+    expect(thread).toMatchObject({ tmux: null, vscodeLinked: false, remoteUrl: expect.stringMatching(/^https:\/\/claude\.ai\/code\//) });
+    expect((await send(`/api/sessions/${thread.pid}/focus`, {})).message).toMatch(/claude\.ai/);
+
+    expect(await send("/api/connections/new", { cwd: on.cwd })).toMatchObject({ ok: false, message: expect.stringMatching(/connected already/) });
+    expect((await send("/api/connections", { id: on.id, on: false })).ok).toBe(true);
+    const after = await snapshot();
+    expect(after.connections[0]).toMatchObject({ state: "off", sessions: [] });
+    expect(after.sessions.some((s) => s.served)).toBe(false);
+
+    const added = await send("/api/connections/new", { cwd: "/Users/you/code/payments-api", folder: "Bugs" });
+    expect((await snapshot()).connections.at(-1)).toMatchObject({ id: added.id, state: "starting", folder: "Bugs" });
+    expect((await send("/api/connections", { id: off.id, remove: true })).ok).toBe(true);
+    expect((await snapshot()).connections.map((c) => c.id)).toEqual([on.id, added.id]);
+  });
+
   it("keeps the live server's guards", async () => {
     expect((await post("/api/power", { on: false }, {})).status).toBe(403);
     expect((await fetch(`${demo.url}api/snapshot`, { headers: { Origin: "https://example.com" } })).status).toBe(403);

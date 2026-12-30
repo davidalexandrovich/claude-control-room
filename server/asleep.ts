@@ -96,6 +96,7 @@ function asleepFile(
     statusUpdatedAt: s.idleSince,
     tmux: null,
     bridgeSessionId: null,
+    promptedAt: s.idleSince,
     account,
     jobId: s.jobId,
     parkedJobId: null,

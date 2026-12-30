@@ -1,6 +1,6 @@
 // Sample sessions for the demo and the README screenshots. Every name, path and number here is made up,
 // but each status goes through the same rules as a live session (deriveActivity and verdictFor).
-import type { ChatLine, Claim, ClosePlan, GitInfo, MemoryState, PullRequest, Session, Snapshot, Story, WorktreeReport } from "../shared/types.ts";
+import type { ChatLine, Claim, ClosePlan, Connection, GitInfo, MemoryState, PullRequest, Session, Snapshot, Story, WorktreeReport } from "../shared/types.ts";
 import { byFolder } from "../shared/folders.ts";
 import { localDate } from "../shared/news.ts";
 import { deriveActivity, type StatusFile } from "./activity.ts";
@@ -38,6 +38,7 @@ interface Seed {
   asks?: string; // what its last reply needs from you, as haiku reads it
   wakesIn?: number; // minutes until a timer it set wakes it up
   asleep?: boolean; // put to sleep, to free its memory
+  served?: boolean; // claude.ai started it, through the connection below
   memory?: number; // MB
   model: string;
   effort: string;
@@ -142,7 +143,9 @@ const SEEDS: Seed[] = [
   {
     pid: 47888,
     name: "Upgrade to React 19",
+    served: true,
     repo: "admin-dashboard",
+    worktree: "admin-dashboard/.claude/worktrees/react-19",
     branch: "chore/react-19",
     started: 94,
     status: "busy",
@@ -462,18 +465,19 @@ function sessionOf(s: Seed, now: number): Session {
     contextPercent: s.context,
     costUsd: s.cost,
     repoName: s.repo,
-    ide: s.asleep ? null : "vscode",
-    vscodeLinked: !s.asleep,
+    ide: s.asleep || s.served ? null : "vscode",
+    vscodeLinked: !s.asleep && !s.served,
     transcriptPath: null,
     tmux: null,
     hosted: false,
-    remoteUrl: s.remote ? `https://claude.ai/code/session_demo${s.pid}` : null,
+    remoteUrl: s.remote || s.served ? `https://claude.ai/code/session_demo${s.pid}` : null,
     remoteName: null,
     terminal: null,
     agent: null,
     account: s.personal ? PERSONAL : null,
     asleep: s.asleep ?? false,
     jobId: null,
+    served: s.served ?? false,
     memoryMb: s.asleep ? null : (s.memory ?? 1100 + (s.pid % 5) * 90),
   };
 }
@@ -481,6 +485,25 @@ function sessionOf(s: Seed, now: number): Session {
 /** What the sample sessions use of a 48 GB Mac. */
 export function demoMemory(sessions: Session[]): MemoryState {
   return { totalMb: 48 * 1024, sessionsMb: sessions.reduce((sum, s) => sum + (s.memoryMb ?? 0), 0), serversMb: 780, pressure: "normal" };
+}
+
+/** Two folders where projects on claude.ai can work: one connected, with its session, and one you turned off. */
+function demoConnections(sessions: Session[], now: number): Connection[] {
+  const threads = sessions.filter((s) => s.served);
+  const place = { account: null, worktrees: true, folder: null, detail: null, retryAt: null };
+  return [
+    {
+      ...place,
+      id: "0a1b2c3d",
+      console: "crp-0a1b2c3d",
+      cwd: `${CODE}/admin-dashboard`,
+      state: "connected",
+      since: now - 190 * MIN,
+      sessions: threads.map((s) => s.pid),
+      memoryMb: 640 + threads.reduce((sum, s) => sum + (s.memoryMb ?? 0), 0),
+    },
+    { ...place, id: "4e5f6a7b", console: "crp-4e5f6a7b", cwd: `${CODE}/docs`, worktrees: false, state: "off", since: now - 26 * 60 * MIN, sessions: [], memoryMb: null },
+  ];
 }
 
 const PERSONAL = { label: "Personal", dir: "/Users/you/.claude-personal" };
@@ -495,6 +518,7 @@ export function demoSnapshot(now: number, count = DEMO_DEFAULT_COUNT): Snapshot 
     sessions,
     folders: DEMO_FOLDERS,
     coordinated: DEMO_FOLDERS.filter((f) => sessions.some((s) => s.coordinates === f)),
+    connections: demoConnections(sessions, now),
     usage: {
       fiveHour: { usedPercent: 42, resetsAt: now + 134 * MIN },
       sevenDay: { usedPercent: 61, resetsAt: now + 77 * 60 * MIN },
@@ -649,7 +673,7 @@ export function demoWorktrees(repo: string, sessions: Session[], now: number): W
 /** What closing a session would do: the same advice the live app gives, from the sample facts. */
 export function demoClosePlan(s: Session, sessions: Session[], now: number): ClosePlan {
   const g = s.git;
-  if (!g?.isWorktree) return { pid: s.pid, claims: s.claims, worktree: null };
+  if (!g?.isWorktree || s.served) return { pid: s.pid, claims: s.claims, worktree: null };
   const others = sessions.filter((o) => o.pid !== s.pid && o.cwd === g.root).map((o) => o.pid);
   const pr = s.pr ? { number: s.pr.number, state: s.pr.state } : null;
   return { pid: s.pid, claims: s.claims, worktree: report(now, s.repoName, g.root, g.branch, facts(g.dirty, g.ahead), pr, { live: others, daysAgo: 0 }) };

@@ -8,6 +8,7 @@ import {
   GitPullRequest,
   GitPullRequestClosed,
   GitPullRequestDraft,
+  Globe,
   LoaderCircle,
   Moon,
   Pencil,
@@ -24,7 +25,7 @@ import { isSettled, lookOf } from "../../../shared/state.ts";
 import type { PullRequest, Session } from "../../../shared/types.ts";
 import { popoutSession } from "../lib/native.ts";
 import { dismissNeed, toPhone } from "../lib/sessionActions.ts";
-import { act, api, openMenu, openSession, setState, toggleMark, useOpenName, useStore } from "../store.ts";
+import { act, api, openMenu, openSession, setState, toggleMark, useOpenPlace, useStore } from "../store.ts";
 import { withKey } from "../lib/keys.ts";
 import { CoordinatorChip, FolderChip } from "./Folders.tsx";
 import { MarkKey } from "./Marks.tsx";
@@ -134,13 +135,30 @@ export function lastWords(s: Session): { who: string; text: string } | null {
 
 export function ApprovalCard({ s }: { s: Session }) {
   const busy = useStore((st) => st.busy);
-  const openIn = useOpenName(s);
+  const place = useOpenPlace(s);
   const reachable = s.vscodeLinked || !!s.tmux;
   const t = s.activity.tool;
-  return (
-    <div className="ask-card" onClick={(e) => e.stopPropagation()}>
+  const what = (
+    <>
       <div className="ask-what">{t?.action ?? "A tool wants to run"}</div>
       {t?.detail && <div className="ask-detail mono">{t.detail}</div>}
+    </>
+  );
+  if (s.served) {
+    return (
+      <div className="ask-card" onClick={(e) => e.stopPropagation()}>
+        {what}
+        <div className="ask-buttons">
+          <button type="button" className="btn btn-approve" onClick={() => openSession(s)}>
+            Answer {place}
+          </button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="ask-card" onClick={(e) => e.stopPropagation()}>
+      {what}
       <div className="ask-buttons">
         <button
           type="button"
@@ -162,7 +180,7 @@ export function ApprovalCard({ s }: { s: Session }) {
         </button>
         {!reachable && (
           <button type="button" className="btn btn-link" onClick={() => openSession(s)}>
-            Open in {openIn}
+            Open {place}
           </button>
         )}
       </div>
@@ -177,7 +195,7 @@ export function ApprovalCard({ s }: { s: Session }) {
 
 export function QuestionCard({ s }: { s: Session }) {
   const busy = useStore((st) => st.busy);
-  const openIn = useOpenName(s);
+  const place = useOpenPlace(s);
   const q = s.activity.question;
   const reachable = s.vscodeLinked || !!s.tmux;
   const answerable = reachable && q && q.count === 1 && !q.multiSelect && q.options.length > 0;
@@ -203,7 +221,7 @@ export function QuestionCard({ s }: { s: Session }) {
       ) : (
         <div className="ask-buttons">
           <button type="button" className="btn btn-approve" onClick={() => openSession(s)}>
-            Answer in {openIn}
+            Answer {place}
           </button>
         </div>
       )}
@@ -214,7 +232,7 @@ export function QuestionCard({ s }: { s: Session }) {
 /** Its last reply waits for you: what it needs, in plain words. In its details the console is right below. */
 export function ReplyCard({ s, console = false }: { s: Session; console?: boolean }) {
   const busy = useStore((st) => st.busy[`${s.pid}:dismiss`] || st.busy[`${s.pid}:wake`]);
-  const openIn = useOpenName(s);
+  const place = useOpenPlace(s);
   return (
     <div className="ask-card" onClick={(e) => e.stopPropagation()}>
       <div className="ask-what">{s.activity.ask ?? "Its last reply asked you something"}</div>
@@ -222,7 +240,7 @@ export function ReplyCard({ s, console = false }: { s: Session; console?: boolea
         {!console && (
           <button type="button" className="btn btn-approve" disabled={busy} data-tip={withKey(s.asleep ? "Wakes it, and opens its console" : "Open it and answer", "open")} onClick={() => openSession(s)}>
             <span>
-              Reply<span className="ask-where"> in {openIn}</span>
+              Reply<span className="ask-where"> {place}</span>
             </span>
           </button>
         )}
@@ -296,6 +314,25 @@ export function AsleepChip({ s }: { s: Session }) {
   );
 }
 
+/** On a session that claude.ai started on this Mac: a click opens it there, where you type to it. */
+export function ServedChip({ s }: { s: Session }) {
+  if (!s.served) return null;
+  return (
+    <button
+      type="button"
+      className="chip chip-served"
+      data-tip="claude.ai started it on this Mac, for a project or from your phone. Click to open it there."
+      onClick={(e) => {
+        e.stopPropagation();
+        openSession(s);
+      }}
+    >
+      <Globe size={12} />
+      <span className="chip-text">claude.ai</span>
+    </button>
+  );
+}
+
 /** Starts a rename. A VS Code session gets the name on its tab, so it needs the helper; any other keeps it in Control Room. */
 export function RenameButton({ s, onClick }: { s: Session; onClick: () => void }) {
   const needsHelper = s.ide === "vscode" && !s.vscodeLinked;
@@ -364,7 +401,7 @@ export const Monitor = memo(function Monitor({ s, index, selected, first }: { s:
   const prompt = a.kind === "approval" || a.kind === "question";
   // Details that show this session take the rename; the tile behind them does not.
   const renaming = useStore((st) => st.renaming === s.pid && st.drawer !== s.pid);
-  const openIn = useOpenName(s);
+  const place = useOpenPlace(s);
   const menuOn = useStore((st) => st.menu?.pid === s.pid);
   const marked = useStore((st) => st.marked.includes(s.pid));
   return (
@@ -386,8 +423,8 @@ export const Monitor = memo(function Monitor({ s, index, selected, first }: { s:
         {renaming ? <NameEditor s={s} className="mon-title" onDone={() => setState({ renaming: null })} /> : <h3 className="mon-title">{s.name}</h3>}
         <div className="mon-actions">
           <RenameButton s={s} onClick={() => setState({ renaming: s.pid })} />
-          <IconButton label={`Open in ${openIn}`} keys="open" onClick={() => openSession(s)}>
-            <CodeXml size={15} />
+          <IconButton label={`Open ${place}`} keys="open" onClick={() => openSession(s)}>
+            {s.served ? <Globe size={15} /> : <CodeXml size={15} />}
           </IconButton>
           <IconButton label="Pop out to its own window" keys="popout" onClick={() => popoutSession(s.pid)}>
             <PictureInPicture2 size={15} />
@@ -404,6 +441,7 @@ export const Monitor = memo(function Monitor({ s, index, selected, first }: { s:
       <div className="mon-chips">
         {first && s.folder && <FolderChip name={s.folder} />}
         <AsleepChip s={s} />
+        <ServedChip s={s} />
         {s.coordinates && <CoordinatorChip folder={s.coordinates} />}
         <AccountChip s={s} />
         {s.pr && <PrChip pr={s.pr} pid={s.pid} />}

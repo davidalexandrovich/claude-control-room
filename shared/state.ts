@@ -25,8 +25,9 @@ export function isSettled(s: Pick<Session, "activity">): boolean {
 }
 
 /** Why the session can't sleep, or null when it can. Sleeping ends its process, so nothing may still run in it. */
-export function sleepRefusal(s: Pick<Session, "activity" | "terminal" | "asleep" | "hosted" | "tmux" | "jobId">): string | null {
+export function sleepRefusal(s: Pick<Session, "activity" | "terminal" | "asleep" | "hosted" | "tmux" | "jobId" | "served">): string | null {
   if (s.terminal) return "Only a Claude Code session can sleep.";
+  if (s.served) return "It works for claude.ai, which starts and stops it.";
   if (s.asleep) return "It sleeps already.";
   if (s.activity.kind === "background") return "It goes on by itself, and it could not do that asleep.";
   if (!isSettled(s)) return "Wait until it is idle. Sleep would stop what it does now.";

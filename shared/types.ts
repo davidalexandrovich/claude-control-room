@@ -157,6 +157,7 @@ export interface Session {
   account: AccountRef | null; // the other Claude account it runs on; null for the usual one
   asleep: boolean; // its process ended to free memory. The conversation is saved, and opening it starts it again
   jobId: string | null; // set while its conversation runs in the background: what `claude attach` opens
+  served: boolean; // claude.ai started it on this Mac, as a project's thread or from your phone. You type to it there
   memoryMb: number | null; // what its process and everything it started use, such as its MCP servers
 }
 
@@ -283,12 +284,37 @@ export interface Snapshot {
   otherAccounts: OtherAccount[]; // in the order of Settings
   folders: string[]; // the folders you sort sessions into, in the order the list shows them
   coordinated: string[]; // the folders that have a coordinator, running or stopped: a stopped one can be restarted
+  connections: Connection[]; // the folders on this Mac where projects on claude.ai can work
   power: PowerState;
   memory: MemoryState;
   setup: SetupState;
   settings: Settings;
   update: UpdateState;
   news: NewsState;
+}
+
+export type ConnectionState =
+  | "off" // you disconnected it
+  | "starting"
+  | "connected"
+  | "reconnecting" // it runs, but lost the line to claude.ai
+  | "asks" // it runs, but is not connected: it asks something first, in its console
+  | "stopped"; // it ended by itself
+
+/** A folder on this Mac where claude.ai can start sessions: Control Room keeps `claude remote-control` running in it. */
+export interface Connection {
+  id: string;
+  console: string; // the tmux session it runs in, for its console
+  cwd: string;
+  account: AccountRef | null; // null for the usual one
+  worktrees: boolean; // each session gets a git worktree of its own
+  folder: string | null; // the folder here that its sessions go in, one of Snapshot.folders
+  state: ConnectionState;
+  since: number;
+  detail: string | null; // why it stopped, in its own words
+  retryAt: number | null; // when it starts again by itself; null when it does not
+  sessions: number[]; // the pids of its sessions in the list
+  memoryMb: number | null; // what it uses, with every session it runs
 }
 
 /** One pick of the daily AI news: what is new, and how to use it. */

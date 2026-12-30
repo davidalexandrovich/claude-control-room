@@ -1,4 +1,4 @@
-import { ArrowUpRight, Bell, BellOff, ChevronDown, CodeXml, Coffee, Ellipsis, LayoutDashboard, Monitor as Screen, Moon, Volume2, VolumeX } from "lucide-react";
+import { ArrowUpRight, Bell, BellOff, ChevronDown, CodeXml, Coffee, Ellipsis, Globe, LayoutDashboard, Monitor as Screen, Moon, Volume2, VolumeX } from "lucide-react";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { groupOf, lookOf, needsYou } from "../../../shared/state.ts";
 import type { RateWindow, Session, Snapshot } from "../../../shared/types.ts";
@@ -6,7 +6,7 @@ import { playChime } from "../lib/alerts.ts";
 import { duration, plural } from "../lib/format.ts";
 import { native, openWallWindow } from "../lib/native.ts";
 import { dismissNeed } from "../lib/sessionActions.ts";
-import { act, api, isShell, openConsole, opensHere, useOpenName, useStore } from "../store.ts";
+import { act, api, isShell, openConsole, opensHere, useOpenPlace, useStore } from "../store.ts";
 import { ApprovalCard, openUrl, PrChip, QuestionCard, RemoteButton, taskLine } from "./Monitor.tsx";
 import { GROUPS } from "./Overview.tsx";
 import { Meter, Since, Spinner, StateMark, useNow } from "./Primitives.tsx";
@@ -64,7 +64,7 @@ function Head({ sessions }: { sessions: Session[] }) {
 }
 
 function AskCard({ s }: { s: Session }) {
-  const openIn = useOpenName(s);
+  const place = useOpenPlace(s);
   const busy = useStore((st) => st.busy[`${s.pid}:dismiss`] || st.busy[`${s.pid}:wake`]);
   const a = s.activity;
   return (
@@ -86,7 +86,7 @@ function AskCard({ s }: { s: Session }) {
           {a.detail && <div className="mb-ask-words">{a.detail}</div>}
           <div className="ask-buttons">
             <button type="button" className="btn btn-approve btn-sm" disabled={busy} onClick={() => void focusSession(s)}>
-              Reply in {openIn}
+              Reply {place}
             </button>
             {a.askedYou && (
               <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => dismissNeed(s)}>
@@ -101,7 +101,7 @@ function AskCard({ s }: { s: Session }) {
 }
 
 function Row({ s }: { s: Session }) {
-  const openIn = useOpenName(s);
+  const place = useOpenPlace(s);
   const a = s.activity;
   return (
     <div className={`mb-row st-${lookOf(s)}`} role="button" tabIndex={0} onClick={() => openDashboard(s.pid)} onKeyDown={(e) => e.key === "Enter" && openDashboard(s.pid)}>
@@ -117,13 +117,13 @@ function Row({ s }: { s: Session }) {
         <button
           type="button"
           className="mb-icon"
-          aria-label={`Open in ${openIn}`}
+          aria-label={`Open ${place}`}
           onClick={(e) => {
             e.stopPropagation();
             void focusSession(s);
           }}
         >
-          <CodeXml size={14} />
+          {s.served ? <Globe size={14} /> : <CodeXml size={14} />}
         </button>
       </span>
     </div>

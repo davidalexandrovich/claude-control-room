@@ -39,7 +39,7 @@ export function tmuxArgs(...args: string[]): string[] {
   return ["-L", SOCKET, ...args];
 }
 
-export { hostedName, isAgentName, isHostedName, isTerminalName } from "../shared/hosted.ts";
+export { hostedName, isAgentName, isConnectionName, isHostedName, isTerminalName } from "../shared/hosted.ts";
 
 // The variables of whoever started Control Room (Electron, npm, or a Claude Code session) must not reach a new
 // session: a Claude Code that sees CLAUDECODE thinks it runs inside another one, and one that inherits
@@ -78,20 +78,32 @@ export interface HostedPane {
   command: string; // the program in front, such as "zsh" or "npm"
   agent: string; // the coding agent it was started with, such as "codex"; "" for the rest
   prompt: string; // the first message it was started with, if any
+  ended: boolean; // its program ended, and only its last screen is left: a connection's stays, to say why
+  exitCode: number | null; // what that program ended with
 }
 
 /** The sessions that run on Control Room's tmux server now, one pane each; null when tmux could not say. */
 export async function hostedPanes(): Promise<HostedPane[] | null> {
   if (!tmuxReady()) return [];
-  const format = "#{session_name}\t#{session_created}\t#{pane_pid}\t#{pane_current_path}\t#{pane_current_command}\t#{@cr_agent}\t#{@cr_prompt}";
+  const format = "#{session_name}\t#{session_created}\t#{pane_pid}\t#{pane_current_path}\t#{pane_current_command}\t#{pane_dead}\t#{pane_dead_status}\t#{@cr_agent}\t#{@cr_prompt}";
   const out = await tmux(["list-panes", "-a", "-F", format], 2_000);
   // No server means nothing runs here; any other failure says nothing either way.
   if (!out.ok) return /no server running|error connecting/i.test(out.stderr) ? [] : null;
   const panes = new Map<string, HostedPane>();
   for (const line of out.stdout.split("\n")) {
-    const [name, created, pid, cwd, command, agent, ...prompt] = line.split("\t");
+    const [name, created, pid, cwd, command, dead, status, agent, ...prompt] = line.split("\t");
     if (!isHostedName(name) || panes.has(name)) continue;
-    panes.set(name, { name, createdAt: Number(created) * 1000, pid: Number(pid), cwd: cwd ?? "", command: command ?? "", agent: agent ?? "", prompt: prompt.join("\t") });
+    panes.set(name, {
+      name,
+      createdAt: Number(created) * 1000,
+      pid: Number(pid),
+      cwd: cwd ?? "",
+      command: command ?? "",
+      agent: agent ?? "",
+      prompt: prompt.join("\t"),
+      ended: dead === "1",
+      exitCode: status ? Number(status) : null,
+    });
   }
   return [...panes.values()];
 }
@@ -102,9 +114,13 @@ export async function hostedSessions(): Promise<Set<string> | null> {
   return panes && new Set(panes.map((p) => p.name));
 }
 
-/** The last lines on a hosted session's screen, as plain text, without the empty rows under the prompt. */
-export async function screenLines(name: string, keep: number): Promise<string[]> {
-  const out = await tmux(["capture-pane", "-p", "-t", `=${name}:`], 2_000);
+/**
+ * The last lines on a hosted session's screen, as plain text, without the empty rows under the prompt. `above` counts
+ * lines that left the screen at the top: tmux pushes the first ones out when it writes that a program ended. Lines that
+ * a narrow console broke are whole then.
+ */
+export async function screenLines(name: string, keep: number, above = 0): Promise<string[]> {
+  const out = await tmux(["capture-pane", "-p", ...(above ? ["-J", "-S", String(-above)] : []), "-t", `=${name}:`], 2_000);
   if (!out.ok) return [];
   const lines = out.stdout.split("\n").map((l) => l.trimEnd());
   while (lines.length && !lines[lines.length - 1]) lines.pop();
@@ -274,4 +290,24 @@ export async function startAttach(jobId: string, cwd: string, account: AccountRe
   const started = await tmux(attachArgs(jobId, existsSync(cwd) ? cwd : HOME, account), 10_000);
   if (!started.ok) return { ok: false, message: (started.stderr || started.stdout).trim() || "tmux did not start the console." };
   return { ok: true, message: "Started", name };
+}
+
+/**
+ * Pure: the arguments for `tmux new-session` that run `claude remote-control`, as Claude Code's page on projects says.
+ * Two options stay out on purpose. With --no-create-session-in-dir it archives its sessions when it stops, so they
+ * can't come back when it starts again. --settings turns auto mode off in the threads of a project.
+ */
+export function connectionArgs(name: string, cwd: string, account: AccountRef | null, worktrees: boolean, shell = process.env.SHELL || "/bin/zsh"): string[] {
+  const start = claudeInTmux(name, { cwd, account, cols: 160, rows: 40 }, ["remote-control", "--spawn", worktrees ? "worktree" : "same-dir"], shell);
+  // When it ends, its last screen stays, to say why.
+  return [...start, ";", "set-option", "-w", "-t", `=${name}:`, "remain-on-exit", "on"];
+}
+
+/** Lets claude.ai start sessions in a folder: `claude remote-control` in a new tmux session. */
+export async function startConnection(name: string, cwd: string, account: AccountRef | null, worktrees: boolean): Promise<ActionResult> {
+  if (!tmuxReady()) return { ok: false, message: "Control Room needs tmux for this. Install it: brew install tmux" };
+  await writeConf();
+  const started = await tmux(connectionArgs(name, cwd, account, worktrees), 10_000);
+  if (!started.ok) return { ok: false, message: (started.stderr || started.stdout).trim() || "tmux did not start the connection." };
+  return { ok: true, message: "Started" };
 }

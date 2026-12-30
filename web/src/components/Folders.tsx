@@ -1,6 +1,6 @@
 // Folders you sort sessions into: a header over each one's rows in the side list, a chip on its first card on the wall,
 // its right-click menu, the side list's menu that makes one, and the Folder row of a session's menu.
-import { ArrowDown, ArrowUp, ChevronRight, Folder, Network, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronRight, Folder, Globe, Network, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { needsYou } from "../../../shared/state.ts";
@@ -200,6 +200,8 @@ function Menu({ name, x, y, folders }: { name: string; x: number; y: number; fol
             : item(<Network size={14} />, "Start coordinator…", run(startNew))}
         {stopped && item(<Network size={14} />, "New coordinator…", run(startNew))}
         <div className="ctx-note folder-menu-note">A coordinator runs the folder as a project: it starts a session for each task and follows them.</div>
+        {item(<Globe size={14} />, "Connect a claude.ai project…", run(() => setState({ panel: "projects", projectsFor: name })))}
+        <div className="ctx-note folder-menu-note">Its threads run on this Mac, and go in this folder.</div>
       </div>
       <div className="ctx-group">
         {item(<Trash2 size={14} />, "Remove folder", run(() => editFolder(name, { remove: true })), { danger: true })}
