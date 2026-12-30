@@ -9,59 +9,29 @@ import { accountFolder, folderSetting, settings } from "./config.ts";
 import { git, listWorktrees } from "./git.ts";
 import { prForBranch, type PrRow } from "./github.ts";
 import { stopConsole } from "./console.ts";
-import { hostedName, hostedSessions, type StartOptions, startAgent, startSession, startShell, tmux, tmuxReady } from "./hosted.ts";
+import { dismiss } from "./dismissed.ts";
+import { hostedSessions, type StartOptions, startAgent, startSession, startShell, tmuxReady } from "./hosted.ts";
 import { agentTool } from "./agents.ts";
 import { chosenIde, openInIde } from "./ide.ts";
 import type { Monitor } from "./monitor.ts";
-import { findTranscript, noteMode, readSessionFiles, type SessionFile } from "./monitor.ts";
+import { findTranscript, noteMode, replyKey } from "./monitor.ts";
+import { readSessionFiles, type SessionFile } from "./session-files.ts";
+import { continueHere, endProcesses, forgetAsleep, hostedFile, jobKey, type Started, stopProcess, takeClaimsAlong, wakeSession } from "./sleeping.ts";
 import { addFolder, cleanFolder, coordinatorOf, folderNames, placeFolder, removeFolder, renameFolder, setCoordinator, setFolder, shiftFolder } from "./folders.ts";
 import { coordinatorPrompt, coordinatorTools, threadPrompt, writeThreadScript } from "./projects.ts";
 import { cleanName, saveName } from "./names.ts";
 import { launch, run, sleep } from "./proc.ts";
-import { CLEAR_DRAFT, remoteCommand, remoteRefusal, remoteTitle } from "./remote.ts";
+import { isNamed, REMOTE_COMMAND, remoteRefusal, remoteTitle, renameCommand } from "./remote.ts";
 import { place } from "./order.ts";
 import { keepDefaults, readTap, type Tap } from "./statusline.ts";
-import { closeTerminal, focusTerminal, renameTerminal, sendText } from "./vscode.ts";
+import { boxOf, find, freshFile, KEYS, screenOf, sendAnswer, sendKeys, typeCommand } from "./typing.ts";
+import { closeTerminal, focusTerminal, renameTerminal } from "./vscode.ts";
 import { buildReport, insidePath, worksIn } from "./worktrees.ts";
-
-const KEYS = { enter: "\r", escape: "\u001b" } as const;
-
-function find(monitor: Monitor, pid: number): Session | null {
-  return monitor.snapshot?.sessions.find((s) => s.pid === pid) ?? null;
-}
-
-async function freshStatus(pid: number): Promise<{ status: string | null; waitingFor: string | null; bridgeSessionId: string | null } | null> {
-  const f = (await readSessionFiles()).find((x) => x.pid === pid);
-  return f ? { status: f.status, waitingFor: f.waitingFor, bridgeSessionId: f.bridgeSessionId } : null;
-}
-
-/**
- * Runs a tmux command on the session's pane. A session started here lives on Control Room's own tmux server; pane ids
- * like %0 count per server. Its name decides, not the last list from tmux, so a key never lands in a pane of the same
- * id on your own tmux.
- */
-function paneTmux(s: Session & { tmux: string }, command: string, ...args: string[]) {
-  const full = [command, "-t", s.tmux.split(".").pop() ?? s.tmux, ...args];
-  return hostedName(s.tmux) ? tmux(full) : run("tmux", full, { timeoutMs: 5_000 });
-}
-
-/** Sends raw keys to the terminal that runs the session: tmux directly, VS Code through the helper. */
-async function sendKeys(s: Session, text: string, tmuxKey: string | null): Promise<ActionResult> {
-  if (s.tmux) {
-    const out = await paneTmux({ ...s, tmux: s.tmux }, "send-keys", ...(tmuxKey ? [tmuxKey] : ["-l", text]));
-    return { ok: out.ok, message: out.ok ? "Sent" : out.stderr.trim() };
-  }
-  if (s.vscodeLinked) {
-    const r = await sendText(s.shellPid, text);
-    return { ok: r.ok, message: r.message };
-  }
-  return { ok: false, message: "This terminal can't receive keys from the dashboard. Open the session instead." };
-}
 
 async function settle(pid: number, from: string): Promise<boolean> {
   for (let i = 0; i < 10; i++) {
     await sleep(200);
-    const now = await freshStatus(pid);
+    const now = await freshFile(pid);
     if (!now || now.status !== from) return true;
   }
   return false;
@@ -71,21 +41,21 @@ export async function answerPermission(monitor: Monitor, pid: number, approve: b
   const s = find(monitor, pid);
   if (!s) return { ok: false, message: "That session is gone." };
   // Re-read the status right now: a stale card must never press Enter into a prompt that moved on.
-  const now = await freshStatus(pid);
+  const now = await freshFile(pid);
   if (!now || now.status !== "waiting" || !(now.waitingFor ?? "").includes("permission")) {
     return { ok: false, message: "The session is no longer waiting for approval." };
   }
-  const r = await sendKeys(s, approve ? KEYS.enter : KEYS.escape, approve ? "Enter" : "Escape");
+  const r = await sendAnswer(s, approve ? KEYS.enter : KEYS.escape, approve ? "Enter" : "Escape");
   if (!r.ok) return r;
   const moved = await settle(pid, "waiting");
-  await monitor.tick();
+  await monitor.fresh();
   return { ok: true, message: moved ? (approve ? "Approved" : "Rejected") : "Sent — the session has not moved yet" };
 }
 
 export async function answerQuestion(monitor: Monitor, pid: number, option: number): Promise<ActionResult> {
   const s = find(monitor, pid);
   if (!s) return { ok: false, message: "That session is gone." };
-  const now = await freshStatus(pid);
+  const now = await freshFile(pid);
   const q = s.activity.question;
   if (!now || now.status !== "waiting" || !(now.waitingFor ?? "").includes("input") || !q) {
     return { ok: false, message: "The session is no longer asking." };
@@ -93,61 +63,101 @@ export async function answerQuestion(monitor: Monitor, pid: number, option: numb
   if (q.count !== 1 || q.multiSelect || option < 0 || option >= q.options.length || option > 8) {
     return { ok: false, message: "Answer this one in the terminal." };
   }
-  const digit = String(option + 1);
-  const r = await sendKeys(s, digit, null);
+  const r = await sendAnswer(s, String(option + 1), null);
   if (!r.ok) return r;
-  await settle(pid, "waiting");
-  await monitor.tick();
-  return { ok: true, message: `Answered “${q.options[option].label}”` };
+  const moved = await settle(pid, "waiting");
+  await monitor.fresh();
+  return moved
+    ? { ok: true, message: `Answered “${q.options[option].label}”` }
+    : { ok: false, message: "Sent your answer, but the question is still open. Look at its console." };
 }
 
-/** Types /remote-control into the session, as you would by hand. Claude Code runs it at once, even mid-turn. */
-export async function startRemoteControl(monitor: Monitor, pid: number): Promise<ActionResult> {
-  const s = find(monitor, pid);
+const DAMAGED = "Claude Code can't read its own file of this session any more, so Control Room can't see if that worked. Put it to sleep and wake it once: that repairs it.";
+
+/** Gives the session this name in Claude Code too, so your phone, /resume and its other sessions show the same one. */
+async function giveName(s: Session, title: string): Promise<ActionResult> {
+  const r = await typeCommand(s, renameCommand(title));
+  if (!r.ok) return r;
+  for (let i = 0; i < 16; i++) {
+    await sleep(250);
+    if (isNamed((await freshFile(s.pid))?.name ?? null, title)) return { ok: true, message: `Named “${title}”` };
+  }
+  return { ok: false, message: "Claude Code did not take its name. Look at the session to see why." };
+}
+
+/**
+ * Puts the session on your phone under the name it has here. Every phone button and key comes through this. The name goes
+ * in first, with /rename: whatever follows /remote-control itself goes to Claude as a message. Claude Code runs both at
+ * once, even mid-turn. One that is there already under another name gets the right one.
+ */
+export async function startRemoteControl(monitor: Monitor, pid: number): Promise<ActionResult & { pid?: number }> {
+  let s = find(monitor, pid);
   if (!s) return { ok: false, message: "That session is gone." };
+  if (s.terminal) return { ok: false, message: "Only a Claude Code session can go to your phone." };
+  // One that sleeps, or runs in the background without a console, needs a terminal to type in.
+  if (s.asleep || (s.jobId && !s.tmux && !s.vscodeLinked)) {
+    const woken = await wakeSession(monitor, pid);
+    if (!woken.ok || !woken.pid) return woken;
+    s = find(monitor, woken.pid);
+    if (!s || !(await atItsPrompt(s))) return { ok: false, message: "It is awake, but asks something first. Answer it in its console, then try again.", pid: woken.pid };
+  }
+  const title = remoteTitle(s.name, s.nameSource);
   if (!s.tmux && !s.vscodeLinked) {
     const helper = s.ide === "vscode" ? ", or install the VS Code helper (Settings)" : "";
-    return { ok: false, message: `Control Room can't type in this terminal. Type /rc in the session${helper}.` };
+    return { ok: false, message: `Control Room can't type in this terminal. Type there: ${title ? `${renameCommand(title).trim()}, then ` : ""}/remote-control${helper}.` };
   }
-  const before = await freshStatus(pid);
-  // A second /remote-control would open Claude Code's Remote Control menu in the terminal.
-  if (before?.bridgeSessionId) return { ok: true, message: "It is already on your phone." };
+  const before = await freshFile(s.pid);
   const refused = remoteRefusal(before);
   if (refused) return { ok: false, message: refused };
-  const title = remoteTitle(s.name, s.nameSource);
-  for (const [text, key] of [...CLEAR_DRAFT, [remoteCommand(title), null] as const]) {
-    const r = await sendKeys(s, text, key);
-    if (!r.ok) return r;
+  if (before!.broken) return { ok: false, message: DAMAGED };
+  const named = !title || isNamed(before!.name, title) ? null : await giveName(s, title);
+  // A second /remote-control would open Claude Code's Remote Control menu in the terminal.
+  if (before!.bridgeSessionId) {
+    if (named?.ok) await keepName(s, title);
+    await monitor.fresh();
+    return named ? { ok: named.ok, message: named.ok ? `Your phone shows it as “${title}” now.` : named.message } : { ok: true, message: "It is already on your phone." };
   }
-  await sleep(300);
-  // Look again right before Enter: a prompt that opened meanwhile would take Enter as "yes".
-  const late = remoteRefusal(await freshStatus(pid));
-  if (late) return { ok: false, message: late };
-  const r = await sendKeys(s, KEYS.enter, "Enter");
+  const r = await typeCommand(s, REMOTE_COMMAND);
   if (!r.ok) return r;
   for (let i = 0; i < 24; i++) {
     await sleep(250);
-    if ((await freshStatus(pid))?.bridgeSessionId) {
-      // claude.ai keeps the name it got; kept here too, the tile can't move on to a newer title or summary.
-      if (title && s.nameSource !== "tab" && s.nameSource !== "saved") await saveName(s.sessionId, title).catch(() => {});
-      await monitor.tick();
-      return { ok: true, message: "On your phone now: open the Claude app and tap Code." };
-    }
+    if (!(await freshFile(s.pid))?.bridgeSessionId) continue;
+    if (named?.ok !== false) await keepName(s, title);
+    await monitor.fresh();
+    const as = !title ? "" : named?.ok === false ? `, but not under its name: ${named.message}` : ` as “${title}”`;
+    return { ok: true, message: `On your phone now${as}${as.endsWith(".") ? "" : "."} Open the Claude app and tap Code.`, pid: s.pid };
   }
   return { ok: false, message: "Sent /remote-control, but it did not connect. Look at the session to see why." };
+}
+
+/** Your phone keeps the name it got. Kept here too, the tile can't move on to a newer title or summary. */
+async function keepName(s: Session, title: string): Promise<void> {
+  if (title && s.nameSource !== "tab" && s.nameSource !== "saved") await saveName(s.sessionId, title).catch(() => {});
+}
+
+/** Whether a session that was just woken takes commands: a long conversation may ask first how to continue it. */
+async function atItsPrompt(s: Session): Promise<boolean> {
+  for (let i = 0; i < 40; i++) {
+    if ((await freshFile(s.pid))?.status === "waiting") return false;
+    if (await boxOf(s)) return true;
+    await sleep(250);
+  }
+  return false;
 }
 
 const MOVE_HINT = "Move it here first (Move here, in its details).";
 
 /** Why the session's model, effort or mode can't change from here right now, or null when it can. */
 async function tuneRefusal(s: Session, what: "model" | "effort" | "mode"): Promise<string | null> {
+  if (s.asleep) return "It sleeps. Wake it first.";
+  if (s.jobId && !s.tmux) return "It runs in the background. Open its console first.";
   if (what === "mode" ? !s.tmux : !s.tmux && !s.vscodeLinked) {
     // The mode moves one Shift+Tab at a time, so Control Room has to see the screen to know where it is.
     return what === "mode" && s.vscodeLinked
       ? `Press Shift+Tab in its terminal to change the mode, or ${MOVE_HINT.toLowerCase()}`
       : `Control Room can't type in this terminal. ${MOVE_HINT}`;
   }
-  const now = await freshStatus(s.pid);
+  const now = await freshFile(s.pid);
   if (!now) return "That session is gone.";
   // An open prompt takes every key: Shift+Tab there approves edits for the rest of the session.
   if (now.status === "waiting") return "Answer the session first, then try again.";
@@ -156,20 +166,9 @@ async function tuneRefusal(s: Session, what: "model" | "effort" | "mode"): Promi
   return null;
 }
 
-/** Types a slash command into an idle session, the way /remote-control goes in. */
-async function typeCommand(s: Session, command: string): Promise<ActionResult> {
-  // The space closes the command menu, so Enter runs this command and never a suggestion still on screen.
-  for (const [text, key] of [...CLEAR_DRAFT, [`${command} `, null] as const]) {
-    const r = await sendKeys(s, text, key);
-    if (!r.ok) return r;
-  }
-  await sleep(300);
-  if ((await freshStatus(s.pid))?.status !== "idle") {
-    for (const [text, key] of CLEAR_DRAFT) await sendKeys(s, text, key);
-    return { ok: false, message: "It started something meanwhile, so nothing changed." };
-  }
-  return sendKeys(s, KEYS.enter, "Enter");
-}
+/** A command that Claude Code runs between turns only: one typed during a turn would wait, and run after this has ended. */
+const typeWhileIdle = (s: Session, command: string) =>
+  typeCommand(s, `${command} `, (f) => (f?.status === "idle" ? null : "It started something meanwhile, so nothing changed."));
 
 // Claude Code asks first when the conversation is cached: "Switch model?" or "Change effort level?", Yes chosen.
 export const ASKS_TO_SWITCH = /(Switch model|Change effort level)\?[\s\S]*❯ 1\. Yes/;
@@ -177,9 +176,7 @@ export const ASKS_TO_SWITCH = /(Switch model|Change effort level)\?[\s\S]*❯ 1\
 /** Whether the question on screen is Claude Code asking to confirm the switch just typed. */
 async function asksToSwitch(s: Session): Promise<boolean> {
   // A VS Code terminal can't be read; it was idle right before the command, so the command is what asks.
-  if (!s.tmux) return true;
-  const out = await paneTmux({ ...s, tmux: s.tmux }, "capture-pane", "-p");
-  return out.ok && ASKS_TO_SWITCH.test(out.stdout);
+  return !s.tmux || ASKS_TO_SWITCH.test((await screenOf(s)) ?? "");
 }
 
 /**
@@ -193,7 +190,7 @@ async function switched(s: Session, done: (t: Tap) => boolean): Promise<Tap | nu
     await sleep(200);
     const t = await readTap(s.sessionId);
     if (t && done(t)) return t;
-    if (!confirmed && (await freshStatus(s.pid))?.status === "waiting" && (await asksToSwitch(s))) {
+    if (!confirmed && (await freshFile(s.pid))?.status === "waiting" && (await asksToSwitch(s))) {
       confirmed = true;
       if (!(await sendKeys(s, KEYS.enter, "Enter")).ok) return null;
     }
@@ -210,13 +207,13 @@ export async function setModel(monitor: Monitor, pid: number, model: unknown): P
   const refused = await tuneRefusal(s, "model");
   if (refused) return { ok: false, message: refused };
   const out = await keepDefaults(async () => {
-    const sent = await typeCommand(s, `/model ${model}`);
+    const sent = await typeWhileIdle(s, `/model ${model}`);
     if (!sent.ok) return sent;
     const t = await switched(s, (x) => modelAlias(x.modelId) === model);
     await sleep(300); // Claude Code saves the default right around the time it reports the change
     return t ? { ok: true, message: `Now on ${t.model ?? label}` } : { ok: true, message: `Sent /model ${model}. If it did not change, look at the session to see why.` };
   }, homeDir(s.account));
-  await monitor.tick();
+  await monitor.fresh();
   return out;
 }
 
@@ -228,13 +225,13 @@ export async function setEffort(monitor: Monitor, pid: number, effort: unknown):
   const refused = await tuneRefusal(s, "effort");
   if (refused) return { ok: false, message: refused };
   const out = await keepDefaults(async () => {
-    const sent = await typeCommand(s, `/effort ${effort}`);
+    const sent = await typeWhileIdle(s, `/effort ${effort}`);
     if (!sent.ok) return sent;
     const t = await switched(s, (x) => x.effort === effort);
     await sleep(300);
     return t ? { ok: true, message: `Effort set to ${effort}` } : { ok: true, message: `Sent /effort ${effort}. If it did not change, look at the session to see why.` };
   }, homeDir(s.account));
-  await monitor.tick();
+  await monitor.fresh();
   return out;
 }
 
@@ -247,10 +244,10 @@ const MODE_LINES: [RegExp, string][] = [
 ];
 
 /** The permission mode Claude Code shows under its prompt, read off the pane. */
-async function screenMode(s: Session & { tmux: string }): Promise<string | null> {
-  const out = await paneTmux(s, "capture-pane", "-p");
-  if (!out.ok) return null;
-  const bottom = out.stdout.split("\n").filter((l) => l.trim()).slice(-4).join("\n");
+async function screenMode(s: Session): Promise<string | null> {
+  const screen = await screenOf(s);
+  if (screen === null) return null;
+  const bottom = screen.split("\n").filter((l) => l.trim()).slice(-4).join("\n");
   return MODE_LINES.find(([re]) => re.test(bottom))?.[1] ?? null;
 }
 
@@ -261,25 +258,24 @@ export async function setMode(monitor: Monitor, pid: number, mode: unknown): Pro
   if (!isMode(mode)) return { ok: false, message: "That is not a permission mode." };
   const refused = await tuneRefusal(s, "mode");
   if (refused || !s.tmux) return { ok: false, message: refused ?? MOVE_HINT };
-  const pane = { ...s, tmux: s.tmux };
-  const start = await screenMode(pane);
+  const start = await screenMode(s);
   if (!start) return { ok: false, message: "Control Room could not read the mode on its screen. Close any open menu in the session and try again." };
   let current = start;
   for (let i = 0; i < 6 && current !== mode; i++) {
-    if ((await freshStatus(pid))?.status === "waiting") return { ok: false, message: `It asked something meanwhile. The mode is ${modeName(current)}.` };
+    if ((await freshFile(pid))?.status === "waiting") return { ok: false, message: `It asked something meanwhile. The mode is ${modeName(current)}.` };
     const r = await sendKeys(s, "\u001b[Z", "BTab");
     if (!r.ok) return r;
     const was = current;
     for (let j = 0; j < 8 && current === was; j++) {
       await sleep(100);
-      current = (await screenMode(pane)) ?? current;
+      current = (await screenMode(s)) ?? current;
     }
     // Back where it started: this session's cycle has no such mode.
     if (current === start) break;
   }
   if (current !== mode) return { ok: false, message: `Its Shift+Tab cycle has no ${modeName(mode)} mode. It is in ${modeName(current)} mode.` };
   noteMode(s.sessionId, mode);
-  await monitor.tick();
+  await monitor.fresh();
   return { ok: true, message: `Mode set to ${modeName(mode)}` };
 }
 
@@ -365,7 +361,7 @@ export async function focusSession(monitor: Monitor, pid: number): Promise<Actio
   if (!s) return { ok: false, message: "That session is gone." };
   const target = openTarget(s, chosenIde(settings().ide));
   // The page opens the console itself; this answers a menu or a keyboard shortcut that asked the server.
-  if (target.kind === "console") return { ok: true, message: "Its console is in Control Room." };
+  if (target.kind === "console") return s.hosted ? { ok: true, message: "Its console is in Control Room." } : wakeSession(monitor, pid);
   if (target.kind === "tmux") {
     launch("open", ["-a", "Terminal"]);
     return { ok: true, message: `It runs in tmux (${(s.tmux ?? "").split(":")[0]}).` };
@@ -387,7 +383,8 @@ export async function openFolderInIde(monitor: Monitor, pid: number): Promise<Ac
 
 /**
  * Renames the session's VS Code tab, and the tile takes the tab's name. A session outside VS Code keeps its name in
- * Control Room; an empty name there brings back the name Claude Code gives it.
+ * Control Room; an empty name there brings back the name Claude Code gives it. Where Control Room can see that you are
+ * not in the middle of a message, Claude Code gets the name too, and your phone with it.
  */
 export async function renameSession(monitor: Monitor, pid: number, raw: unknown): Promise<ActionResult> {
   const s = find(monitor, pid);
@@ -403,21 +400,38 @@ export async function renameSession(monitor: Monitor, pid: number, raw: unknown)
     if (!name && s.nameSource !== "saved") return { ok: false, message: "Type a name first." };
     try {
       await saveName(s.sessionId, name);
+      // The name it had before it moved to the background would come back otherwise.
+      const was = monitor.files.get(pid)?.wasSessionId;
+      if (!name && was) await saveName(was, null);
     } catch (err) {
       return { ok: false, message: `The name was not saved: ${(err as Error).message}` };
     }
   }
-  await monitor.tick();
-  return { ok: true, message: name ? `Renamed to “${name}”` : "Name cleared" };
+  const told = name !== null && !s.terminal && (await canTypeName(s)) && (await giveName(s, remoteTitle(name, "saved"))).ok;
+  await monitor.fresh();
+  if (!name) return { ok: true, message: "Name cleared" };
+  if (!s.remoteUrl) return { ok: true, message: `Renamed to “${name}”` };
+  return { ok: true, message: told ? `Renamed to “${name}”, on your phone too` : `Renamed to “${name}” here. Click its phone button to rename it on your phone too.` };
 }
 
-/** The session file of the Claude Code that runs in hosted tmux session `name`, once Claude Code has written it. */
-async function hostedFile(name: string, waitMs: number): Promise<SessionFile | null> {
-  for (const until = Date.now() + waitMs; ; await sleep(250)) {
-    const f = (await readSessionFiles()).find((x) => hostedName(x.tmux) === name);
-    if (f) return f;
-    if (Date.now() > until) return null;
-  }
+/** Whether /rename can go in now: Control Room can type there, and nothing is open that would take the keys. */
+async function canTypeName(s: Session): Promise<boolean> {
+  if (!s.tmux) return false;
+  const now = await freshFile(s.pid);
+  return now !== null && !now.broken && now.status !== "waiting" && (await boxOf(s)) !== null;
+}
+
+/** You said its last reply doesn't need you. It counts again with its next reply. */
+export async function dismissNeed(monitor: Monitor, pid: number): Promise<ActionResult> {
+  const s = find(monitor, pid);
+  const f = monitor.files.get(pid);
+  if (!s || !f) return { ok: false, message: "That session is gone." };
+  if (!s.activity.askedYou) return { ok: false, message: "It is not waiting for you now." };
+  await dismiss(s.sessionId, replyKey(f, monitor.transcriptOf(pid)));
+  // Claude Code's own note of what a background session needs would ask again after a restart.
+  if (f.asleep && f.jobId) await dismiss(jobKey(f.jobId), f.statusUpdatedAt ?? 0);
+  await monitor.fresh();
+  return { ok: true, message: `“${s.name}” doesn't count as waiting for you now. Its next reply counts again.` };
 }
 
 interface NewSessionBody {
@@ -433,8 +447,6 @@ interface NewSessionBody {
   restart?: unknown; // with coordinatorFor: continue the folder's last coordinator instead
   thread?: unknown; // a folder with a coordinator: the session becomes one of its threads, on the coordinator's account
 }
-
-type Started = ActionResult & { pid?: number; name?: string; note?: string; shortName?: string };
 
 /** Starts Claude Code in Control Room, in a folder of your choice, with an optional first message. */
 export async function newSession(monitor: Monitor, b: NewSessionBody): Promise<Started> {
@@ -555,7 +567,7 @@ const moving = new Set<number>();
  * Moves a session from another terminal into Control Room: stops it, then continues the same conversation here with
  * `claude --resume`. Only an idle session moves, so no turn is cut off.
  */
-export async function moveSession(monitor: Monitor, pid: number): Promise<ActionResult & { pid?: number; name?: string }> {
+export async function moveSession(monitor: Monitor, pid: number): Promise<Started> {
   const s = find(monitor, pid);
   if (!s) return { ok: false, message: "That session is gone." };
   if (s.hosted) return { ok: true, message: "It already runs in Control Room.", pid };
@@ -572,32 +584,15 @@ export async function moveSession(monitor: Monitor, pid: number): Promise<Action
     if (!existsSync(file.cwd)) return { ok: false, message: `Its folder is gone: ${file.cwd}` };
     // Claude Code saves a conversation at its first message; one with none has nothing to resume, so it starts fresh.
     const resume = (await findTranscript(s.sessionId, file.cwd, file.account, true)) ? s.sessionId : undefined;
-    if (!(await stopProcess(pid))) return { ok: false, message: "Claude did not stop, so the session stays where it is." };
+    if (!(await endProcesses(file))) return { ok: false, message: "Claude did not stop, so the session stays where it is." };
     const claude = claudeCommand(file.account);
     const resumeHint = resume ? `To continue it yourself, run in ${file.cwd}: ${claude} --resume ${resume}` : `To start it yourself, run ${claude} in ${file.cwd}`;
-    // It keeps its model, effort and mode: a resumed session would start on your defaults.
-    const mode = s.mode === "default" ? "manual" : s.mode;
-    const keep = {
-      model: isModel(s.modelId) ? s.modelId : null,
-      effort: !s.effortIsDefault && isEffort(s.effort) ? s.effort : null,
-      mode: isMode(mode) ? mode : null,
-    };
-    // Claude Code keeps a conversation under the folder it started in, and in its account's config folder, so it
-    // continues from both.
-    const r = await startSession({ cwd: file.cwd, resume, account: file.account, ...keep });
-    if (!r.ok || !r.name) return { ok: false, message: `It stopped, but did not start here: ${r.message} ${resumeHint}` };
-    const fileHere = await hostedFile(r.name, 15_000);
-    const pidHere = fileHere?.pid ?? null;
-    if (!pidHere && (await hostedSessions())?.has(r.name) === false) return { ok: false, message: `It stopped, but did not start here. ${resumeHint}` };
-    if (fileHere && keep.mode) noteMode(fileHere.sessionId, keep.mode);
-    const moved = pidHere ? (await readSessionFiles()).find((x) => x.pid === pidHere) : null;
-    // A VS Code tab's name stays with the tab, so it comes along as a name saved here.
-    if (moved && (s.nameSource === "tab" || (s.nameSource === "saved" && moved.sessionId !== s.sessionId))) await saveName(moved.sessionId, s.name).catch(() => {});
-    if (moved && s.folder && moved.sessionId !== s.sessionId) await setFolder(moved.sessionId, s.folder).catch(() => {});
+    const r = await continueHere(s, { cwd: file.cwd, account: file.account, resume, model: s.modelId, effort: s.effortIsDefault ? null : s.effort, mode: s.mode });
+    if (!r.ok) return { ok: false, message: `It stopped, but did not start here: ${r.message} ${resumeHint}` };
+    const note = r.file ? await takeClaimsAlong(s, r.file) : undefined;
     await monitor.fresh();
-    return pidHere
-      ? { ok: true, message: "Moved to Control Room. Its old terminal tab can be closed.", pid: pidHere, name: r.name }
-      : { ok: true, message: "Moved. It shows up here as soon as Claude Code is ready.", name: r.name };
+    const message = r.pid ? "Moved to Control Room. Its old terminal tab can be closed." : "Moved. It shows up here as soon as Claude Code is ready.";
+    return { ok: true, message, pid: r.pid, name: r.name, ...(note ? { note } : {}) };
   } finally {
     moving.delete(pid);
   }
@@ -659,33 +654,6 @@ export async function closePlan(monitor: Monitor, pid: number): Promise<ClosePla
   return { pid, claims: s.claims, worktree: await worktreeReportFor(monitor, s) };
 }
 
-async function stopProcess(pid: number): Promise<boolean> {
-  const alive = () => {
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  try {
-    process.kill(pid, "SIGTERM");
-  } catch {
-    return !alive();
-  }
-  for (let i = 0; i < 25; i++) {
-    await sleep(200);
-    if (!alive()) return true;
-  }
-  try {
-    process.kill(pid, "SIGKILL");
-  } catch {
-    /* already gone */
-  }
-  await sleep(300);
-  return !alive();
-}
-
 export async function closeSession(monitor: Monitor, pid: number, req: CloseRequest): Promise<ActionResult> {
   const s = find(monitor, pid);
   if (!s) return { ok: false, message: "That session is gone." };
@@ -693,7 +661,7 @@ export async function closeSession(monitor: Monitor, pid: number, req: CloseRequ
   // A terminal ends with its tmux session, and whatever runs in it with it.
   if (s.terminal) {
     if (!(await stopConsole(s.sessionId))) return { ok: false, message: "The terminal did not close." };
-    await monitor.tick();
+    await monitor.fresh();
     return { ok: true, message: "Terminal closed" };
   }
   const log: string[] = [];
@@ -704,7 +672,9 @@ export async function closeSession(monitor: Monitor, pid: number, req: CloseRequ
     if (report.verdict === "keep" && !req.force) return { ok: false, message: `Not deleted: ${report.reason}` };
   }
 
-  const stopped = await stopProcess(pid);
+  const file = monitor.files.get(pid);
+  const stopped = file ? await endProcesses(file) : await stopProcess(pid);
+  if (stopped && file?.asleep) await forgetAsleep(file);
   log.push(stopped ? "Stopped Claude." : "Claude did not stop.");
   if (!stopped) return { ok: false, message: "Claude did not stop, so nothing else was changed.", log };
   // closeTerminal checks the helper itself, so it also says when an unlinked tab stays open.
@@ -741,7 +711,7 @@ export async function closeSession(monitor: Monitor, pid: number, req: CloseRequ
     if (!out.ok) return { ok: false, message: "The session stopped, but the worktree was not deleted.", log };
   }
   if (s.git) forgetClaims(s.git.mainRoot);
-  await monitor.tick();
+  await monitor.fresh();
   const parts = ["Session closed"];
   if (held.size) parts.push(`${held.size} claim${held.size === 1 ? "" : "s"} released`);
   if (req.deleteWorktree) parts.push("worktree deleted");

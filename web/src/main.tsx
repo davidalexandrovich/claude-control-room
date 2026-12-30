@@ -15,5 +15,10 @@ connect((prev, next) => {
 unlockAudioOnce();
 native?.onSelect((pid) => setState({ drawer: pid, selected: pid, typeInto: pid }));
 if (VIEW.menubar) document.documentElement.classList.add("is-menubar");
+// The marks of the sessions stand still while you work in another app: every step of theirs draws the window again.
+const away = () => document.documentElement.classList.toggle("is-away", !document.hasFocus());
+window.addEventListener("focus", away);
+window.addEventListener("blur", away);
+away();
 
 createRoot(document.getElementById("root")!).render(<StrictMode>{VIEW.menubar ? <MenuBarPanel /> : <App />}</StrictMode>);

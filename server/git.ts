@@ -1,12 +1,14 @@
 import { dirname, resolve } from "node:path";
 import type { GitInfo } from "../shared/types.ts";
-import { run } from "./proc.ts";
+import { CHILD_ENV, run } from "./proc.ts";
 
 const cache = new Map<string, { at: number; value: GitInfo | null }>();
+const reading = new Map<string, Promise<GitInfo | null>>(); // sessions in one folder ask at the same time
 const remotes = new Map<string, GitInfo["remote"]>();
 
+/** Runs git in a folder. Without optional locks: a look from here must never make a session's own commit fail. */
 export function git(cwd: string, args: string[], timeoutMs = 10_000) {
-  return run("git", ["-C", cwd, ...args], { timeoutMs });
+  return run("git", ["-C", cwd, ...args], { timeoutMs, env: { ...CHILD_ENV, GIT_OPTIONAL_LOCKS: "0" } });
 }
 
 export function parseRemote(url: string): GitInfo["remote"] {
@@ -24,9 +26,16 @@ export function parseShortstat(text: string): { insertions: number; deletions: n
 export async function gitInfo(cwd: string, maxAgeMs: number): Promise<GitInfo | null> {
   const hit = cache.get(cwd);
   if (hit && Date.now() - hit.at < maxAgeMs) return hit.value;
-  const value = await readGit(cwd);
-  cache.set(cwd, { at: Date.now(), value });
-  return value;
+  const other = reading.get(cwd);
+  if (other) return other;
+  const read = readGit(cwd)
+    .then((value) => {
+      cache.set(cwd, { at: Date.now(), value });
+      return value;
+    })
+    .finally(() => reading.delete(cwd));
+  reading.set(cwd, read);
+  return read;
 }
 
 /**
@@ -46,17 +55,39 @@ export async function workingGit(cwd: string, folders: string[], maxAgeMs: numbe
   return own;
 }
 
-async function readGit(cwd: string): Promise<GitInfo | null> {
-  const top = await git(cwd, ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"]);
-  if (!top.ok) return null;
-  const [root, commonDir] = top.stdout.trim().split("\n");
-  if (!root || !commonDir) return null;
-  const mainRoot = commonDir.endsWith("/.git") ? dirname(commonDir) : resolve(commonDir, "..");
+interface Place {
+  root: string; // the checkout
+  mainRoot: string; // the main checkout of its repo
+}
 
-  const [status, stat] = await Promise.all([
-    git(cwd, ["status", "--porcelain=v2", "--branch", "--untracked-files=normal"]),
-    git(cwd, ["diff", "--shortstat", "HEAD"]),
-  ]);
+const places = new Map<string, Place & { at: number }>();
+const PLACE_MS = 5 * 60_000;
+
+/** The checkout a folder is in, or null outside a repo. It seldom changes, so git is not asked each time. */
+async function placeOf(cwd: string): Promise<Place | null> {
+  const hit = places.get(cwd);
+  if (hit && Date.now() - hit.at < PLACE_MS) return hit;
+  places.delete(cwd);
+  const top = await git(cwd, ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"]);
+  const [root, commonDir] = top.ok ? top.stdout.trim().split("\n") : [];
+  if (!root || !commonDir) return null;
+  const place = { root, mainRoot: commonDir.endsWith("/.git") ? dirname(commonDir) : resolve(commonDir, "..") };
+  places.set(cwd, { ...place, at: Date.now() });
+  return place;
+}
+
+async function readGit(cwd: string): Promise<GitInfo | null> {
+  const place = await placeOf(cwd);
+  if (!place) return null;
+  const { root, mainRoot } = place;
+  const status = await git(cwd, ["status", "--porcelain=v2", "--branch", "--untracked-files=normal"]);
+  if (!status.ok) {
+    // The checkout is gone, or the Mac was too busy to answer in time. In that case what was known still stands.
+    places.delete(cwd);
+    return (await placeOf(cwd)) ? (cache.get(cwd)?.value ?? null) : null;
+  }
+  // The lines changed are those of files git tracks; new ones are only listed, with a "?".
+  const stat = /^[12u] /m.test(status.stdout) ? (await git(cwd, ["diff", "--shortstat", "HEAD"])).stdout : "";
   let branch: string | null = null;
   let upstream: string | null = null;
   let ahead = 0;
@@ -84,7 +115,7 @@ async function readGit(cwd: string): Promise<GitInfo | null> {
     const url = await git(cwd, ["remote", "get-url", "origin"]);
     remotes.set(mainRoot, url.ok ? parseRemote(url.stdout) : null);
   }
-  const { insertions, deletions } = parseShortstat(stat.stdout);
+  const { insertions, deletions } = parseShortstat(stat);
   return {
     root,
     mainRoot,

@@ -23,6 +23,7 @@ export function homeDir(account: AccountRef | null): string {
 
 export const sessionsDir = (dir: string) => join(dir, "sessions");
 export const projectsDir = (dir: string) => join(dir, "projects");
+export const jobsDir = (dir: string) => join(dir, "jobs"); // its sessions in the background
 export const settingsFile = (dir: string) => join(dir, "settings.json");
 
 /** The account a file belongs to, by the config folder it lies in, the deepest first. A file in none is no account's. */

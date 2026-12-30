@@ -36,9 +36,9 @@ No more searching through terminal tabs.
 - 🔍 **It finds every session.** Start `claude` in any terminal, and it shows up a moment later.
 - ⌨️ **No terminal needed.** Start a session here with **New session**, and type to it in its console in the dashboard.
 - 🎛️ **Model, effort and mode on every tile.** Click one in the tile's footer to change it for that session.
-- 🚦 **Live status in plain words:** working, needs your approval, asked you a question, waiting for your reply, idle, inactive.
+- 🚦 **Live status in plain words:** working, needs your approval, asked you a question, waiting for your reply, idle, inactive. A question that Claude writes in its reply counts too.
 - ✅ **Approve, reject and answer** from the dashboard or from the menu bar. You see the exact command first.
-- 📱 **Take a session to your phone.** Click **rc** on its tile, and the session shows up in the Claude app. It keeps running on your Mac.
+- 📱 **Take a session to your phone.** Click **rc** on its tile, and the session shows up in the Claude app under the same name. It keeps running on your Mac.
 - 🏷️ **The same names as your VS Code tabs.** A tile shows the name of its terminal tab. Rename a session here, and its tab gets the new name too.
 - 🗣️ **Plain-English summaries.** Each session says what it works on in one short sentence. Anyone on the team can read it.
 - 🔀 **Git and GitHub on every tile:** branch, changes, pull request, checks and review.
@@ -47,6 +47,7 @@ No more searching through terminal tabs.
 - 🖥️ **Made for many screens.** Put a wall of sessions on any display, or pop one session out to its own window.
 - 🔔 **Alerts with on/off switches:** desktop notifications and a soft chime.
 - 🧹 **Safe cleanup.** Close a session and delete its worktree, with clear advice about unsaved work.
+- 💤 **Less memory, less battery.** A session that is idle for 2 hours goes to sleep and gives its memory back. One click wakes it where it stopped.
 - ☕ **Keep awake.** One switch keeps your Mac awake, even with the lid closed, so long runs can finish.
 
 > [!TIP]
@@ -124,6 +125,22 @@ Each session messages the coordinator when it finishes, gets stuck or needs a de
 Its tile shows **Coordinator** and comes first in its folder.
 When it has stopped, **Restart coordinator** in the folder's menu continues the same conversation.
 
+### What each status means
+
+A session is always in one group. The tabs, the cards, the counts, the menu bar and the alerts all use the same rule, so they never disagree.
+
+| Group | A session is here when |
+|---|---|
+| **Needs you** | It asks for an approval, or asks a question with options. Or its last reply needs something from you: an answer, a choice, your word, a sign-in, a command to run. Or it stopped on an error. |
+| **Working** | Claude writes or runs a tool. Or its turn is over, but it goes on by itself: a command in the background, helper agents, a timer that wakes it up, or another session it waits for. The tile says which. |
+| **Idle** | Its work is done, and nothing waits for you. |
+| **Inactive** | The same as idle, but for a longer time. You set how long in **Settings → Sessions**. |
+
+Claude often asks its question in plain text at the end of a reply. Claude Code itself calls such a session idle.
+So Control Room reads each finished reply: first by its words, and then with Claude Haiku, which also says in one line what you must do.
+When it is wrong, click **Doesn't need me** on the tile. The session leaves the list until its next reply.
+With **AI summaries** off, only the words are checked, so it finds fewer of these.
+
 ### Answer without leaving
 
 <img src="docs/images/needs-you.png" alt="Two tiles: one needs approval for a command, one asks a question with three answer buttons">
@@ -192,20 +209,23 @@ For a session in another terminal, like PyCharm's, click **Move here** first.
 
 ### Take it with you
 
-Leaving your desk? Click **rc** on a session's tile, or **Remote control** in its details.
-Control Room types Claude Code's `/remote-control` into that session, the same command you would type yourself.
-It adds the session's name, so the Claude app shows the same name as its tile. The tile then keeps that name.
+Leaving your desk? Click **rc** on a session's tile. The same button is in its details, on the bar of a full-window console, in its right-click menu and in the menu bar panel. The key is `C`.
+All of them do the same thing.
+Control Room types two of Claude Code's own commands into that session: `/rename` with the name of its tile, and then `/remote-control`.
+So the Claude app shows the same name as the tile, and the tile then keeps that name.
 A second later, the session is in the Claude app on your phone, under **Code**, and at [claude.ai/code](https://claude.ai/code).
 It keeps running on your Mac, so you can reply from your phone or from the terminal.
 
-A green **rc** means the session is on your phone. Click it to open the session at claude.ai.
-It works while Claude is busy too. Only a session that is asking you something must get its answer first.
+- **A green rc** means the session is on your phone. Click it to open the session at claude.ai.
+- **Under another name there?** Hover the button to see it. One click gives the session its right name on your phone too.
+- **Asleep?** One click wakes it first, and then puts it on your phone.
+- **Busy?** It works while Claude is busy too. Only a session that asks you something must get its answer first.
 
 ### Two Claude accounts
 
 Keep a personal account next to your work one. Claude Code keeps each login in its own config folder (`CLAUDE_CONFIG_DIR`), and Control Room reads them all.
 Add one in **Settings → Claude accounts**: a name, such as Personal, and a folder, such as `~/.claude-personal`. Click **Sign in** and pick the account.
-The sign-in opens in a private window (Chrome, Brave, Edge or Firefox, the first one you have), so your browser's own claude.ai stays signed in to your work account.
+The sign-in opens in your default browser, in a normal window. claude.ai may be signed in to another account there. If the page shows the wrong account, switch to the right one on that page first.
 
 **New session** then asks which account to use. It starts on the account whose tab you are on. On **All accounts** it starts on the default one, or on the one set in **Settings → Claude accounts → New sessions start on**. The account you pick is the one that runs, even when a `claude` function in your `~/.zshrc` would send that folder to another one. `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` stay out of the session, since either would beat the account's login. If a session still lands on another account, Control Room tells you.
 
@@ -227,6 +247,7 @@ Rename the tab in VS Code, and the tile follows within two seconds.
 To rename from Control Room, click ✏️ on the tile, or next to the name in the details. Type the new name and press Enter, or click elsewhere.
 The VS Code tab gets the new name too. Esc cancels.
 A session in another terminal, like PyCharm's, keeps the name in Control Room only. Its terminal tab does not change.
+For a session started here, Control Room also types `/rename` with the new name. So Claude Code, `/resume` and your phone show it too.
 That name wins over `/rename`. To go back to the automatic name, rename it to nothing: clear the box and press Enter.
 A tab you never named shows only the program's name, like `claude`. Then the tile uses Claude Code's own title for the session.
 
@@ -252,6 +273,34 @@ A tab you never named shows only the program's name, like `claude`. Then the til
     </td>
   </tr>
 </table>
+
+### Sleep: less memory, less battery
+
+An idle session still holds its memory. Each session also starts its own copy of every MCP server that runs on your Mac.
+Together that is often more than 1 GB for a session that does nothing.
+
+So a session started here goes to sleep after 2 hours idle. Its process ends, and its memory is free again.
+Its tile stays, with its name, folder and status. A session that waits for your reply still shows that.
+
+- **Wake it:** open it, or click **Asleep** on its tile. It goes on with the same conversation, model, effort, mode and name.
+- **Put one to sleep now:** right-click it and click **Put to sleep**. The menu shows how much memory that frees.
+- **Put all idle ones to sleep now:** click **Free up** next to **Memory** in the **This Mac** card.
+- **Change the 2 hours, or turn it off:** **Settings → Sessions → Put a session to sleep after**. When your Mac runs short of memory, 30 minutes idle is enough.
+
+These sessions never go to sleep by themselves:
+
+- one that still works, waits on a timer, or runs a command in the background;
+- one that is on your phone;
+- a coordinator, and the sessions of its folder;
+- one that wrote with another session in the last 12 hours;
+- one that holds worktree claims, for its first 12 idle hours. It gets its claims back when it wakes, unless another session took them;
+- one whose console is open on your screen, or holds a message you have not sent;
+- one that runs in another terminal. Click **Move here** in its details first.
+
+**Fewer MCP servers:** **Settings → Sessions** lists the MCP servers that run on this Mac. Click off the ones your sessions here don't need.
+It counts for sessions you start or wake after that. Your own Claude Code settings stay as they are.
+
+Control Room itself uses less too. Its animations stand still while you work in another app, and it looks at git and GitHub less often while none of its windows is on screen.
 
 ### A wall of monitors, on any screen
 
@@ -351,7 +400,7 @@ You can also do these later, in **Settings**:
 
 - **Shortcut:** paste an API token to see story names and states. The app finds `sc-12345` in the branch, a note or the chat.
 - **Keep awake without a password:** the switch runs `pmset`, so macOS asks for your password each time. Settings shows one sudoers rule that allows only these two commands.
-- **AI summaries:** on by default. You can turn them off.
+- **AI summaries:** on by default. They also find the sessions that wait for your reply. You can turn them off.
 
 ### Update
 
@@ -391,7 +440,10 @@ Then run **Developer: Restart Extension Host** in VS Code. Your terminals keep r
 | Open the dashboard | Click **Open dashboard** in the panel, or press ⌘ Space and type "Control Room". |
 | Put the wall on another screen | Click **Wall on…** in the panel, or **Wall on display** in the dashboard. |
 | Watch one session on its own | Click the pop-out button on its tile. |
-| Continue a session on your phone | Click **rc** on its tile. Then open the Claude app and tap **Code**. |
+| Continue a session on your phone | Click **rc** on its tile, or press `C`. Then open the Claude app and tap **Code**. |
+| Take a session off the **Needs you** list | Click **Doesn't need me** on its tile. It counts again after its next reply. |
+| Free memory | Click **Free up** in the **This Mac** card, or right-click one session and click **Put to sleep**. |
+| Wake a session | Open it, or click **Asleep** on its tile. |
 | Start a session and type to it | Click **New session**, pick a folder, click **Start session**. Type in its console. |
 | Reuse a prompt you type often | Save it with **Save as prompt** in **New session**. Then click its chip there, pick it from the speech-bubble button on a console's bar, or copy it from **Prompts** at the top. |
 | Use a second Claude account | Add it in **Settings → Claude accounts** and sign in. Then pick it under **Account** in **New session**. |
@@ -455,13 +507,13 @@ Keys typed right after the window gets focus are ignored. So typing meant for an
 
 <br>
 
-There is no database and no cloud service. About once a second, the app reads:
+There is no database and no cloud service. The app reads these again and again: about once a second while one of its windows is on screen, and every 3 seconds when none is.
 
 | Source | What it gives |
 |---|---|
 | `~/.claude/sessions/<pid>.json` (written by Claude Code), and the same in each other account's folder | which sessions are alive, their status, why one waits, and whether Remote Control is on |
 | the process table | that each session is still a running `claude` process, and its terminal |
-| the transcript `~/.claude/projects/…/<session>.jsonl` | the conversation, the current tool call, the title, PR links. It reads only the new bytes each time. |
+| the transcript `~/.claude/projects/…/<session>.jsonl` | the conversation, the current tool call, the title, PR links, the timers and helper agents that keep a session going, and the last reply. It reads only the new bytes each time. |
 | the status line tap | model, effort, context size, cost and usage limits |
 | the permission hook | what a waiting approval or question asks |
 | `git` and `gh` | branch, changes, pull request, checks and review |
@@ -470,11 +522,19 @@ There is no database and no cloud service. About once a second, the app reads:
 | the VS Code helper (optional) | which terminal runs each session, and the name on its tab |
 
 The one-line summaries come from one short call to Claude Haiku, through your own `claude` command.
-Each call costs about 0.03¢, and it runs only when a session has moved on.
+The same call says whether the last reply waits for you, and what you must do.
+Each call costs about 0.04¢. It runs once for each finished reply, and now and then while a session works.
 
 **rc** types into the session's terminal, the same way Approve does: through `tmux`, or through the VS Code helper.
-First it clears anything you typed there but did not send. Press `Ctrl+Y` in that session to get it back.
-Then it types `/remote-control` with the tile's name and presses Enter. A new session that has no name yet goes without one.
+It types `/rename` with the tile's name, and then `/remote-control`. A new session that has no name yet goes without one.
+The name goes in first because newer versions of Claude Code send any text after `/remote-control` to Claude as a message.
+
+**A message you did not send** stays yours. Before Control Room types a command or an answer, it sets your text aside with Claude Code's own `Ctrl+S`, and brings it back after that.
+A VS Code terminal can't be read from outside. There your text is cleared first. Press `Ctrl+Y` in that session to get it back.
+
+**Sleep** ends the session's process. Claude Code has the conversation on disk already, so nothing is lost.
+Waking runs `claude --resume` in a new console, with the same model, effort, mode and name.
+Claude Code deletes conversations that nobody used for 30 days. Control Room keeps the file of a sleeping session fresh, so that does not happen to it.
 
 A tile's name comes from the first of these that it has:
 the name you gave its VS Code tab, the name you gave it in Control Room, the name from `/rename`, the Shortcut story, Claude Code's own title,
@@ -482,8 +542,8 @@ the plain-English summary, the branch, and last the folder.
 A story names it `<story id>-<short title>`, such as `27336-Logistics Truck Alerts`. With AI summaries on, Haiku writes the short title once
 per story, after its epic, so the sessions of one epic read alike. Otherwise the story's own name stands in.
 Until its first prompt a session is called **New session**, unless it has a name you gave it or Claude Code's own title: the branch it starts on, and that branch's story, are about earlier work.
-**Rename** asks the VS Code helper to rename the tab, the same as **Rename** in VS Code. It types nothing into the session.
-For a session outside VS Code, the name goes to `~/.claude-control-room/names.json`, by session id.
+**Rename** asks the VS Code helper to rename the tab, the same as **Rename** in VS Code. It types nothing into that session.
+For a session outside VS Code, the name goes to `~/.claude-control-room/names.json`, by session id. When it runs in `tmux`, Control Room types `/rename` into it too.
 
 **New session** runs `claude` in a tmux server of Control Room's own (`tmux -L control-room`), through your login shell, so it gets the same PATH and variables as a terminal tab.
 Your own tmux and its config stay untouched. To look at these sessions from a terminal: `tmux -L control-room ls`.
@@ -499,8 +559,9 @@ The console is a tmux control-mode client: it streams the session's output to th
 - The app's server listens on `127.0.0.1` only. Other computers cannot reach it.
 - It checks the `Host` and `Origin` of every request. Every action also needs a header that a web page from another site cannot send.
 - Approve, Reject and **rc** read the session's status again right before they press a key. **rc** never types into a session that is asking you something.
-- **Rename** changes only the VS Code tab, or for other terminals `~/.claude-control-room/names.json`. It never types into the session.
+- **Rename** changes the VS Code tab, or for other terminals `~/.claude-control-room/names.json`. It types only `/rename` into a session, and only when that session runs in `tmux` and asks you nothing at that moment.
 - A console types only what you type in it. It reaches only the sessions Control Room started, on its own tmux server.
+- **Sleep** never stops a session that still works, asks you something, or holds a message you did not send. It checks that again right before.
 - **Move here** works only on an idle session, so it never cuts off a turn. The conversation continues from Claude Code's own transcript.
 - Model and effort change only on an idle session, and the mode never while the session asks you something: Shift+Tab there would approve edits.
 - Shortcut tokens stay in `~/.claude-control-room/config.json`. The page only ever sees their last four characters.
@@ -524,9 +585,19 @@ On a MacBook with a notch, macOS hides icons that do not fit. Hold ⌘ and drag 
 The dashboard needs a way to type into the session's terminal. Install the VS Code helper, or run the session inside `tmux`. Until then, use **Open in …**.
 
 **rc does not work.**
-- *Can't type in this terminal:* rc needs the VS Code helper, or a session that runs in `tmux`. In other terminals, type `/rc` yourself.
+- *Can't type in this terminal:* rc needs the VS Code helper, or a session that runs in `tmux`. In other terminals, type `/rename` and the name yourself, then `/remote-control`.
 - *Did not connect:* look at the session. The first time, Claude Code asks you there to confirm Remote Control.
   It also needs a claude.ai login, not an API key. On Team and Enterprise plans, an admin must turn Remote Control on first.
+
+**A session waits for me, but it is not in Needs you.**
+Check that **Settings → Sessions → Plain-English summaries** is on. Without it, only the words of the reply are checked.
+Right after a reply, it can take a few seconds until Haiku has read it.
+
+**A session is in Needs you, but it needs nothing.**
+Click **Doesn't need me** on its tile.
+
+**A session does not go to sleep.**
+[Sleep](#sleep-less-memory-less-battery) lists the sessions that never sleep by themselves. You can put most of them to sleep with the moon button in their details. When that button is grey, hover it to see why.
 
 **Rename is grey, or does not work.**
 - *Grey:* a session in a VS Code terminal needs the VS Code helper, because the name goes on its tab.
@@ -560,7 +631,7 @@ npm run demo         # the UI with sample sessions, at http://127.0.0.1:4318
 npm run build        # UI (Vite) + server bundle + VS Code helper package
 npm run app:only     # run the Mac app from source (after a build)
 npm start            # the server only, then open http://127.0.0.1:4317
-npm test             # rules, parsers, settings merge, layout, helper protocol, demo
+npm test             # rules, parsers, settings merge, layout, helper protocol, demo, and a real server with a stand-in for Claude Code
 npm run typecheck
 npm run package      # build release/mac-arm64/Control Room.app
 npm run screenshots  # take the README pictures again, from the demo
@@ -570,11 +641,19 @@ The code lives in:
 
 - `server/`: the Node server. It has no runtime dependencies.
 - `web/`: the React UI.
-- `shared/types.ts`: the data that the server and the UI share.
+- `shared/`: the data and the rules that the server and the UI share, such as when a session needs you (`state.ts`) and what the phone button does (`phone.ts`).
 - `electron/`: the Mac app shell, the menu bar icon and the panel.
 - `vscode-extension/`: the VS Code helper.
 - `scripts/`: icon drawing, helper packing and the screenshot script.
 - `tests/`: the tests.
+
+To run a second copy beside the installed app, give it a data folder and a port of its own:
+
+```bash
+CONTROL_ROOM_DIR=/tmp/control-room-dev CONTROL_ROOM_PORT=4399 npm start
+```
+
+It sees the same sessions, but it puts none of them to sleep unless you set that in its Settings.
 
 ---
 

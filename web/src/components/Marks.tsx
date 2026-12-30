@@ -4,10 +4,11 @@ import { Bot, Check, SquareTerminal, Trash2 } from "lucide-react";
 import { motion } from "motion/react";
 import { useEffect, useState } from "react";
 import { closedSummary, liveMarks } from "../../../shared/marks.ts";
+import { needsYou } from "../../../shared/state.ts";
 import type { ActionResult, Session } from "../../../shared/types.ts";
 import { plural } from "../lib/format.ts";
-import { api, getState, needsYou, setState, toast, toggleMark, useStore } from "../store.ts";
-import { Spinner, StatusOrb } from "./Primitives.tsx";
+import { api, getState, setState, toast, toggleMark, useStore } from "../store.ts";
+import { Spinner, StateMark } from "./Primitives.tsx";
 
 /** A tile's or a row's number box, which a click ticks. `tip`: what the number does, if it has one. */
 export function MarkKey({ s, label, tip }: { s: Session; label: string; tip?: string }) {
@@ -53,7 +54,7 @@ export function MarkBar({ count }: { count: number }) {
 
 function Mark({ s }: { s: Session }) {
   if (s.terminal) return s.agent ? <Bot size={12} className="term-mark" /> : <SquareTerminal size={12} className="term-mark" />;
-  return <StatusOrb kind={s.activity.kind} size={8} />;
+  return <StateMark s={s} size={8} />;
 }
 
 /** Asks once for them all, then closes them one by one: two at once in the same repo could trip over its claims. */

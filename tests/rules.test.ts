@@ -1,17 +1,17 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { deriveActivity, endsWithQuestion, type StatusFile } from "../server/activity.ts";
+import { deriveActivity, type StatusFile } from "../server/activity.ts";
 import { accountDir, cleanAccounts, cleanSettings, folderSetting } from "../server/config.ts";
 import { homeOf, homes } from "../server/homes.ts";
-import { parseRemote, parseShortstat, workingGit } from "../server/git.ts";
+import { gitInfo, parseRemote, parseShortstat, workingGit } from "../server/git.ts";
 import { chosenIde, ideOf, openInIde } from "../server/ide.ts";
 import { cleanName, MAX_NAME, pickName, tabName, type NameParts } from "../server/names.ts";
 import { BROWSER_BODY, signInUrl } from "../server/account.ts";
 import { etimeSeconds, loginAgeFrom, loginShellPath, mergePath } from "../server/proc.ts";
-import { bridgeIdOf, CLEAR_DRAFT, REMOTE_COMMAND, remoteCommand, remoteRefusal, remoteTitle, remoteUrl } from "../server/remote.ts";
+import { bridgeIdOf, CLEAR_DRAFT, isNamed, phoneName, REMOTE_COMMAND, remoteRefusal, remoteTitle, remoteUrl, renameCommand } from "../server/remote.ts";
 import { openSince, type PrRow, summarizeChecks } from "../server/github.ts";
 import { findStoryId } from "../server/shortcut.ts";
 import { HOOK_BODY, tapScript, withConnection, withoutConnection } from "../server/statusline.ts";
@@ -279,13 +279,6 @@ describe("status", () => {
     expect(a.kind).toBe("question");
     expect(a.question?.options.map((o) => o.label)).toEqual(["Tea", "Coffee"]);
   });
-
-  it("notices a reply that ends by asking the person", () => {
-    expect(endsWithQuestion("All done. Should I open the PR?")).toBe(true);
-    expect(endsWithQuestion("Want me to merge it now")).toBe(true);
-    expect(endsWithQuestion("The PR is merged.")).toBe(false);
-    expect(endsWithQuestion("Done. Is there anything else you'd like me to do?")).toBe(false);
-  });
 });
 
 describe("the checkout a session works in", () => {
@@ -313,6 +306,29 @@ describe("the checkout a session works in", () => {
     expect((await workingGit(repo, [join(root, "shield-27336"), repo], 0))?.branch).toBe("27336_alerts");
     expect((await workingGit(join(root, "shield-27336"), [repo], 0))?.branch).toBe("27336_alerts");
     expect((await workingGit(repo, [], 0))?.root).toBe(repo);
+  });
+
+  it("shows what changed in it, and writes nothing there: a session's own commit could fail then", async () => {
+    const dir = join(root, "lines");
+    mkdirSync(dir);
+    sh(dir, "init", "-q", "-b", "main");
+    writeFileSync(join(dir, "a.txt"), "one\n");
+    sh(dir, "add", "a.txt");
+    sh(dir, "commit", "-q", "-m", "x");
+    expect(await gitInfo(dir, 0)).toMatchObject({ branch: "main", dirty: 0, insertions: 0, deletions: 0 });
+    writeFileSync(join(dir, "new.txt"), "a new file\n"); // listed, but git tracks no lines of it yet
+    expect(await gitInfo(dir, 0)).toMatchObject({ dirty: 1, insertions: 0 });
+    writeFileSync(join(dir, "a.txt"), "one\ntwo\n");
+    expect(await gitInfo(dir, 0)).toMatchObject({ dirty: 2, insertions: 1, deletions: 0 });
+    sh(dir, "checkout", "-q", "-b", "next");
+    expect((await gitInfo(dir, 0))?.branch).toBe("next");
+    writeFileSync(join(dir, "a.txt"), "one\n"); // back as it was: git would note that in its index
+    const index = () => statSync(join(dir, ".git", "index"), { bigint: true }).mtimeNs;
+    const before = index();
+    expect(await gitInfo(dir, 0)).toMatchObject({ dirty: 1, insertions: 0 });
+    expect(index()).toBe(before);
+    rmSync(dir, { recursive: true });
+    expect(await gitInfo(dir, 0)).toBeNull();
   });
 
   it("counts a session as in a worktree it works in, though it started elsewhere", () => {
@@ -697,13 +713,25 @@ describe("remote control", () => {
     expect(REMOTE_COMMAND).toBe("/remote-control ");
   });
 
-  it("gives claude.ai the name the tile shows, on one line, and a space after it", () => {
-    expect(remoteCommand(remoteTitle("Review #812", "story"))).toBe("/remote-control Review #812 ");
+  it("gives your phone the name the tile shows, with /rename, on one line and with a space after it", () => {
+    // Whatever follows /remote-control itself goes to Claude as a message.
+    expect(renameCommand(remoteTitle("Review #812", "story"))).toBe("/rename Review #812 ");
     expect(remoteTitle("  Fix\n the\tcart\u0007 ", "saved")).toBe("Fix the cart");
     expect(remoteTitle("x".repeat(150), "title")).toHaveLength(100);
     // "New session" is a placeholder: claude.ai then titles the session itself.
     expect(remoteTitle("New session", "new")).toBe("");
-    expect(remoteCommand(remoteTitle("   ", "custom"))).toBe("/remote-control ");
+    expect(remoteTitle("   ", "custom")).toBe("");
+  });
+
+  it("knows whether your phone shows the name the tile has", () => {
+    expect(phoneName("shield-9a", "Checkout tests", "saved")).toBe("shield-9a");
+    expect(phoneName("Checkout tests", "Checkout tests", "saved")).toBeNull();
+    // Claude Code leaves out some characters of a name.
+    expect(isNamed("Fix the cart 812", "Fix: the cart (#812)")).toBe(true);
+    expect(isNamed("Fix the cart", "Fix the card")).toBe(false);
+    expect(isNamed(null, "Fix the cart")).toBe(false);
+    expect(phoneName("shield-9a", "New session", "new")).toBeNull();
+    expect(phoneName(null, "Checkout tests", "saved")).toBeNull();
   });
 });
 
@@ -779,6 +807,13 @@ describe("Open in", () => {
     for (const v of ["notepad", "", null, 3]) expect(isIdeId(v)).toBe(false);
     expect(cleanSettings({ ide: "goland" as never }).ide).toBe("vscode");
     expect(cleanSettings({ ide: "zed" }).ide).toBe("zed");
+  });
+
+  it("puts sessions to sleep after 2 hours unless you say otherwise, and starts all MCP servers", () => {
+    expect([undefined, 0, 60, -5, "soon", null].map((v) => cleanSettings({ sleepAfterMinutes: v as never }).sleepAfterMinutes)).toEqual([120, 0, 60, 120, 120, 120]);
+    expect(cleanSettings({}).skipMcpServers).toEqual([]);
+    expect(cleanSettings({ skipMcpServers: ["db", "", 3] as never }).skipMcpServers).toEqual(["db"]);
+    expect(cleanSettings({ skipMcpServers: "db" as never }).skipMcpServers).toEqual([]);
   });
 
   it("opens in an IDE this Mac has, when the one in Settings is missing", () => {

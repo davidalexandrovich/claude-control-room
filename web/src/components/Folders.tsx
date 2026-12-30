@@ -3,8 +3,9 @@
 import { ArrowDown, ArrowUp, ChevronRight, Folder, Network, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { needsYou } from "../../../shared/state.ts";
 import type { Session } from "../../../shared/types.ts";
-import { editFolder, needsYou, newFolder, restartCoordinator, setFolder, setState, toggleFolded, useStore } from "../store.ts";
+import { editFolder, newFolder, restartCoordinator, setFolder, setState, toggleFolded, useStore } from "../store.ts";
 import { StatusOrb } from "./Primitives.tsx";
 
 const MAX_FOLDER = 40;

@@ -1,6 +1,6 @@
 // Sample sessions for the demo and the README screenshots. Every name, path and number here is made up,
 // but each status goes through the same rules as a live session (deriveActivity and verdictFor).
-import type { ChatLine, Claim, ClosePlan, GitInfo, PullRequest, Session, Snapshot, Story, WorktreeReport } from "../shared/types.ts";
+import type { ChatLine, Claim, ClosePlan, GitInfo, MemoryState, PullRequest, Session, Snapshot, Story, WorktreeReport } from "../shared/types.ts";
 import { byFolder } from "../shared/folders.ts";
 import { localDate } from "../shared/news.ts";
 import { deriveActivity, type StatusFile } from "./activity.ts";
@@ -35,6 +35,10 @@ interface Seed {
   personal?: boolean; // on the second Claude account
   folder?: string; // one of DEMO_FOLDERS
   coordinates?: string; // the folder it runs as a project's coordinator
+  asks?: string; // what its last reply needs from you, as haiku reads it
+  wakesIn?: number; // minutes until a timer it set wakes it up
+  asleep?: boolean; // put to sleep, to free its memory
+  memory?: number; // MB
   model: string;
   effort: string;
   context: number;
@@ -170,10 +174,11 @@ const SEEDS: Seed[] = [
     since: 9,
     headline: "Writing the release notes for version 2.4 in plain words.",
     now: "The draft is ready in CHANGELOG.md, with 3 new features and 9 fixes.",
+    asks: "Read the draft in CHANGELOG.md, then say “publish”",
     chat: [
       ["user", "Write the release notes for v2.4 from the merged PRs. Plain words, no jargon."],
       ["tool", "Run a command: List the PRs merged since v2.3"],
-      ["assistant", "The draft is in CHANGELOG.md: 3 new features and 9 fixes, each in one plain sentence."],
+      ["assistant", "The draft is in CHANGELOG.md: 3 new features and 9 fixes, each in one plain sentence. I publish it once you have read it."],
     ],
     changes: [1, 96, 0, 0],
     model: "claude-sonnet-5-5",
@@ -240,6 +245,7 @@ const SEEDS: Seed[] = [
     since: 2900,
     headline: "Rewriting the welcome email so new users know what to do first.",
     now: "Merged. New users get the new email from tomorrow.",
+    asleep: true,
     chat: [
       ["user", "Rewrite the welcome email. Shorter, friendlier, and one clear first step."],
       ["assistant", "The new version has 90 words instead of 240, and one button: Create your first project."],
@@ -296,6 +302,7 @@ const SEEDS: Seed[] = [
   {
     pid: 47620,
     name: "Spanish translation",
+    memory: 720,
     repo: "mobile-app",
     branch: "feat/spanish",
     started: 70,
@@ -325,6 +332,7 @@ const SEEDS: Seed[] = [
     since: 22,
     headline: "Letting the team download orders as a CSV file.",
     now: "Done and tested with 10,000 orders. Asked if it should add an Excel option too.",
+    asks: "Say if it should add an Excel option too",
     chat: [
       ["user", "Add a button that downloads the filtered orders as CSV."],
       ["assistant", "Done. It handles 10,000 orders in under a second, and PR #91 waits for a review. Should I also add an Excel option?"],
@@ -346,11 +354,12 @@ const SEEDS: Seed[] = [
     status: "done",
     since: 2,
     headline: "Runs the Bugs folder: one session per bug, each on its own branch.",
-    now: "The checkout fix waits for your approval. The login bug thread asked which fix you want.",
+    now: "Two threads run. It looks at both of them again in a while.",
+    wakesIn: 20,
     chat: [
       ["user", "Fix this week's top bugs. One thread each, and tell me when a PR is ready."],
       ["tool", "Run a command: Start a thread for the flaky checkout test"],
-      ["assistant", "Two threads run. The checkout one waits for your approval to run the test 20 times."],
+      ["assistant", "Two threads run: the checkout test and the memory leak. I look at both again in 20 minutes."],
     ],
     model: "claude-opus-5-5",
     effort: "high",
@@ -412,6 +421,8 @@ function sessionOf(s: Seed, now: number): Session {
     chat,
     pending,
     lastAssistantText: [...chat].reverse().find((c) => c.role === "assistant")?.text ?? null,
+    lastAssistantAt: since,
+    timers: s.wakesIn ? [{ id: "wake", at: now + s.wakesIn * MIN, every: null, madeAt: since }] : [],
   };
   const [status, waitingFor] = STATUS_FILE[s.status];
   const file: StatusFile = { status, waitingFor, statusUpdatedAt: since, updatedAt: since, startedAt };
@@ -433,7 +444,7 @@ function sessionOf(s: Seed, now: number): Session {
     sortKey: Math.max(startedAt, since),
     folder: s.folder ?? null,
     coordinates: s.coordinates ?? null,
-    activity: deriveActivity(file, transcript, now, INACTIVE_AFTER),
+    activity: deriveActivity(file, transcript, now, INACTIVE_AFTER, null, { verdict: s.asks ? { waitsFor: "person", ask: s.asks } : null }),
     summary: { headline: s.headline, now: s.now, source: "ai", updatedAt: since },
     firstPrompt: chat[0]?.text ?? null,
     chat,
@@ -451,16 +462,25 @@ function sessionOf(s: Seed, now: number): Session {
     contextPercent: s.context,
     costUsd: s.cost,
     repoName: s.repo,
-    ide: "vscode",
-    vscodeLinked: true,
+    ide: s.asleep ? null : "vscode",
+    vscodeLinked: !s.asleep,
     transcriptPath: null,
     tmux: null,
     hosted: false,
     remoteUrl: s.remote ? `https://claude.ai/code/session_demo${s.pid}` : null,
+    remoteName: null,
     terminal: null,
     agent: null,
     account: s.personal ? PERSONAL : null,
+    asleep: s.asleep ?? false,
+    jobId: null,
+    memoryMb: s.asleep ? null : (s.memory ?? 1100 + (s.pid % 5) * 90),
   };
+}
+
+/** What the sample sessions use of a 48 GB Mac. */
+export function demoMemory(sessions: Session[]): MemoryState {
+  return { totalMb: 48 * 1024, sessionsMb: sessions.reduce((sum, s) => sum + (s.memoryMb ?? 0), 0), serversMb: 780, pressure: "normal" };
 }
 
 const PERSONAL = { label: "Personal", dir: "/Users/you/.claude-personal" };
@@ -505,6 +525,7 @@ export function demoSnapshot(now: number, count = DEMO_DEFAULT_COUNT): Snapshot 
       },
     ],
     power: { sleepDisabled: true, passwordless: false },
+    memory: demoMemory(sessions),
     // Sample picks, to show the AI news panel: the real ones come from the web each day.
     news: {
       running: false,
@@ -544,12 +565,15 @@ export function demoSnapshot(now: number, count = DEMO_DEFAULT_COUNT): Snapshot 
         { id: "kimi", label: "Kimi Code", installed: false, takesPrompt: false },
         { id: "ollama", label: "Ollama", installed: true, takesPrompt: false },
       ],
+      mcpServers: ["browser", "database", "docs-search"],
     },
     settings: {
       notifications: true,
       sounds: true,
       aiSummaries: true,
       inactiveAfterMinutes: INACTIVE_AFTER / MIN,
+      sleepAfterMinutes: 120,
+      skipMcpServers: [],
       includeIdePanel: false,
       ide: "vscode",
       terminalFolder: "/Users/you/code",

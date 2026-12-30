@@ -1,3 +1,5 @@
+export { gigabytes } from "../../../shared/format.ts";
+
 /** "35s", "12 min", "2 h 5 min", "3 days" */
 export function duration(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));

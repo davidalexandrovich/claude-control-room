@@ -83,7 +83,7 @@ async function save(name, image, width) {
 async function attentionCount(url) {
   const snap = await (await fetch(`${url}api/snapshot`)).json();
   const kinds = ["approval", "question", "waiting"];
-  return snap.sessions.filter((x) => kinds.includes(x.activity.kind) || (x.activity.kind === "idle" && x.activity.askedYou)).length;
+  return snap.sessions.filter((x) => kinds.includes(x.activity.kind) || x.activity.askedYou).length;
 }
 
 /** Opens the dashboard on a fresh demo and waits until every tile has settled. */

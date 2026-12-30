@@ -7,7 +7,7 @@ export type StatusKind =
   | "approval" // a permission prompt waits for you
   | "question" // Claude asked you a question (AskUserQuestion or an elicitation)
   | "waiting" // waiting for you for another reason (a dialog is open)
-  | "background" // turn finished, a background command still runs
+  | "background" // turn finished, but it goes on by itself: a command, helper agents, a timer or another session
   | "idle" // turn finished recently
   | "inactive"; // nothing happened for a long time
 
@@ -32,7 +32,10 @@ export interface Activity {
   detail: string | null; // one plain line under the label
   tool: ToolPreview | null; // the pending tool call, for approvals
   question: QuestionPreview | null;
-  askedYou: boolean; // the last reply ends with a question to you
+  askedYou: boolean; // the last reply waits for you: it asked something, or needs your word, a choice or a sign-in
+  ask: string | null; // what it needs from you, in a few plain words
+  checking: boolean; // the turn just ended, and haiku still reads whether the reply needs you
+  resumes: boolean; // it starts again by itself: helper agents, a timer or another session wake it up
 }
 
 export interface ChatLine {
@@ -148,10 +151,17 @@ export interface Session {
   tmux: string | null;
   hosted: boolean; // runs in Control Room's own tmux, so its console works here
   remoteUrl: string | null; // claude.ai link while Remote Control is on
+  remoteName: string | null; // the name your phone shows it under, when that is not its name here
   terminal: TerminalInfo | null; // set for a terminal: then pid is its shell's, and sessionId its tmux name
   agent: { id: string; label: string } | null; // set for another coding agent, such as Codex: a terminal that runs it
   account: AccountRef | null; // the other Claude account it runs on; null for the usual one
+  asleep: boolean; // its process ended to free memory. The conversation is saved, and opening it starts it again
+  jobId: string | null; // set while its conversation runs in the background: what `claude attach` opens
+  memoryMb: number | null; // what its process and everything it started use, such as its MCP servers
 }
+
+/** Which of the four lists a session is in. Each session is in one, and every view counts them the same way. */
+export type Group = "needs" | "working" | "idle" | "inactive";
 
 export interface RateWindow {
   usedPercent: number;
@@ -203,6 +213,14 @@ export interface PowerState {
   passwordless: boolean; // a sudoers rule lets us toggle without a password prompt
 }
 
+/** The Mac's memory, and how much of it Claude's sessions use. */
+export interface MemoryState {
+  totalMb: number;
+  sessionsMb: number | null; // null until it was measured
+  serversMb: number | null; // of that, what an average session's MCP servers and other programs use
+  pressure: "normal" | "high" | "critical"; // what macOS says
+}
+
 export interface SetupState {
   statusLine: "installed" | "missing" | "foreign"; // foreign = the user has their own status line, we wrap it
   hooks: boolean; // the permission hook that tells what an approval prompt asks
@@ -214,6 +232,7 @@ export interface SetupState {
   ghReady: boolean;
   shortcutReady: boolean;
   agents: AgentChoice[]; // the coding agents besides Claude Code that New session offers
+  mcpServers: string[]; // your MCP servers that run on this Mac: each session starts every one of them
 }
 
 export interface AgentChoice {
@@ -228,6 +247,8 @@ export interface Settings {
   sounds: boolean;
   aiSummaries: boolean;
   inactiveAfterMinutes: number;
+  sleepAfterMinutes: number; // a session idle for this long is put to sleep to free its memory; 0 for never
+  skipMcpServers: string[]; // MCP servers that sessions started here don't start, by name
   includeIdePanel: boolean;
   ide: IdeId; // where "Open in …" opens a session
   terminalFolder: string; // where a new terminal starts
@@ -263,6 +284,7 @@ export interface Snapshot {
   folders: string[]; // the folders you sort sessions into, in the order the list shows them
   coordinated: string[]; // the folders that have a coordinator, running or stopped: a stopped one can be restarted
   power: PowerState;
+  memory: MemoryState;
   setup: SetupState;
   settings: Settings;
   update: UpdateState;

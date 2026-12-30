@@ -1,13 +1,15 @@
-import { AppWindow, ArrowDownToLine, CodeXml, FolderOpen, GitPullRequest, PictureInPicture2, SquareKanban, X } from "lucide-react";
+import { AppWindow, ArrowDownToLine, CodeXml, FolderOpen, GitPullRequest, Moon, PictureInPicture2, SquareKanban, SquareTerminal, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { ideName } from "../../../shared/ides.ts";
+import { lookOf, sleepRefusal } from "../../../shared/state.ts";
 import type { ChatLine, Session } from "../../../shared/types.ts";
-import { duration, folderName, money, startedLabel } from "../lib/format.ts";
+import { duration, folderName, gigabytes, money, startedLabel } from "../lib/format.ts";
 import { withKey } from "../lib/keys.ts";
 import { popoutSession } from "../lib/native.ts";
-import { act, api, closeName, consoleName, getState, openInIde, setState, useIdeName, useOpenName, useStore } from "../store.ts";
-import { AccountChip, ApprovalCard, NameEditor, openUrl, PrChip, QuestionCard, RemoteButton, RenameButton } from "./Monitor.tsx";
-import { StatusOrb, useNow } from "./Primitives.tsx";
+import { putToSleep } from "../lib/sessionActions.ts";
+import { act, api, closeName, consoleName, getState, openInIde, openSession, opensHere, setState, showConsole, useIdeName, useOpenName, useStore } from "../store.ts";
+import { AccountChip, AskCard, NameEditor, openUrl, PrChip, RemoteButton, RenameButton } from "./Monitor.tsx";
+import { Since, StateMark, useNow } from "./Primitives.tsx";
 import { TuneChips } from "./Tuning.tsx";
 import { dragFrom, keepSizes, setConsoleHeight, setDrawerWidth } from "../lib/resize.ts";
 
@@ -19,6 +21,7 @@ function useChat(pid: number): ChatLine[] {
   useEffect(() => {
     let alive = true;
     const load = () =>
+      !document.hidden &&
       void api<{ chat: ChatLine[] }>(`/api/sessions/${pid}/chat`).then((r) => {
         if (alive) setChat(r.chat ?? []);
       });
@@ -78,7 +81,7 @@ function MoveHere({ s }: { s: Session }) {
   const move = async () => {
     const r = (await act(`${s.pid}:move`, `/api/sessions/${s.pid}/move`)) as { ok: boolean; pid?: number };
     setAsking(false);
-    if (r.ok && r.pid) setState({ drawer: r.pid, selected: r.pid, typeInto: r.pid });
+    if (r.ok && r.pid) showConsole(r.pid);
   };
   return (
     <div className="move-card">
@@ -108,6 +111,22 @@ function MoveHere({ s }: { s: Session }) {
           <ArrowDownToLine size={14} /> Move here
         </button>
       )}
+    </div>
+  );
+}
+
+/** For a session with no terminal of its own: one that sleeps wakes in a console here, one in the background shows in it. */
+function OpenHere({ s }: { s: Session }) {
+  const busy = useStore((st) => !!st.busy[`${s.pid}:wake`]);
+  return (
+    <div className="move-card">
+      <div className="move-text">
+        <b>{s.asleep ? "It sleeps, to free memory" : "It runs in the background"}</b>
+        <span>{s.asleep ? "Its conversation is saved. Wake it to go on where it stopped, in a console here." : "Open its console to see it and type to it. It goes on either way."}</span>
+      </div>
+      <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => openSession(s)}>
+        <SquareTerminal size={14} /> {s.asleep ? (busy ? "Waking up…" : "Wake it") : busy ? "Opening…" : "Open console"}
+      </button>
     </div>
   );
 }
@@ -177,19 +196,27 @@ export function SessionDetail({ s, variant }: { s: Session; variant: "drawer" | 
   const consoleHeight = useStore((st) => (tmuxName && consoleView === "normal" && variant !== "popout" ? st.consoleHeight : null));
   // A maximized console belongs to this session: the next one opens with its details.
   useEffect(() => () => void (getState().consoleView === "max" && setState({ consoleView: "normal" })), []);
-  const where = tmuxName
-    ? "Control Room"
-    : s.tmux
-      ? `tmux ${s.tmux.split(":")[0]}`
-      : s.ide
-        ? `${ideName(s.ide)} terminal${s.vscodeLinked ? " (linked)" : ""}`
-        : "Terminal";
+  const cantSleep = sleepRefusal(s);
+  const sleeping = useStore((st) => !!st.busy[`${s.pid}:sleep`]);
+  const where = s.asleep
+    ? "Nothing now: it sleeps"
+    : tmuxName
+      ? "Control Room"
+      : opensHere(s)
+        ? "the background"
+        : s.tmux
+          ? `tmux ${s.tmux.split(":")[0]}`
+          : s.ide
+            ? `${ideName(s.ide)} terminal${s.vscodeLinked ? " (linked)" : ""}`
+            : "Terminal";
   const head = (
     <div className={`detail-head ${compact ? "is-compact" : ""}`}>
       <div className="detail-status">
-        <StatusOrb kind={a.kind} size={12} />
+        <StateMark s={s} size={12} />
         <span className="detail-status-label">{a.label}</span>
-        <span className="detail-status-time">· {duration(now - a.since)}</span>
+        <span className="detail-status-time">
+          {s.asleep && "· asleep "}· <Since at={a.since} />
+        </span>
         <AccountChip s={s} />
         {variant === "drawer" && (
           <button type="button" className="icon-btn detail-close" aria-label="Close details" data-tip={withKey("Close details", "back")} data-tip-side="bottom" onClick={() => setState({ drawer: null })}>
@@ -215,20 +242,15 @@ export function SessionDetail({ s, variant }: { s: Session; variant: "drawer" | 
       )}
     </div>
   );
-  const asks = (
-    <>
-      {a.kind === "approval" && <ApprovalCard s={s} />}
-      {a.kind === "question" && <QuestionCard s={s} />}
-    </>
-  );
+  const asks = <AskCard s={s} console={!!tmuxName} />;
   const actions = (
     <div className="detail-actions">
-      {!tmuxName && (
-        <button type="button" className="btn btn-primary" onClick={() => void act(`${s.pid}:focus`, `/api/sessions/${s.pid}/focus`, {}, true)}>
+      {!opensHere(s) && (
+        <button type="button" className="btn btn-primary" onClick={() => openSession(s)}>
           <CodeXml size={15} /> Open in {openIn}
         </button>
       )}
-      {tmuxName && (
+      {opensHere(s) && (
         <button type="button" className="btn btn-ghost" data-tip={withKey("Open its folder, to see the changes", "ide")} onClick={() => void openInIde(s)}>
           <CodeXml size={15} /> Open in {ide}
         </button>
@@ -257,13 +279,25 @@ export function SessionDetail({ s, variant }: { s: Session; variant: "drawer" | 
           <PictureInPicture2 size={15} />
         </button>
       )}
+      {!s.terminal && !s.asleep && (
+        <button
+          type="button"
+          className="btn btn-ghost btn-icon"
+          data-tip={cantSleep ? `Can't sleep now. ${cantSleep}` : `Put it to sleep${s.memoryMb ? `, to free ${gigabytes(s.memoryMb)}` : ""}. Its conversation is saved, and opening it wakes it`}
+          aria-label="Put to sleep"
+          disabled={!!cantSleep || sleeping}
+          onClick={() => putToSleep(s)}
+        >
+          <Moon size={15} />
+        </button>
+      )}
       <button type="button" className="btn btn-danger-ghost detail-close-btn" data-tip={withKey(`Close ${s.terminal ? closeName(s) : "the session"}`, "close")} onClick={() => setState({ closing: s.pid })}>
         <X size={15} /> {s.terminal ? `Close ${closeName(s)}…` : "Close…"}
       </button>
     </div>
   );
   return (
-    <div className={`detail detail-${variant} st-${a.kind} ${s.terminal ? "is-terminal" : ""} console-${consoleView} ${consoleHeight ? "console-sized" : ""}`}>
+    <div className={`detail detail-${variant} st-${lookOf(s)} ${s.terminal ? "is-terminal" : ""} console-${consoleView} ${consoleHeight ? "console-sized" : ""}`}>
       {compact ? (
         <div className="detail-top">
           {head}
@@ -292,6 +326,7 @@ export function SessionDetail({ s, variant }: { s: Session; variant: "drawer" | 
                 title={s.name}
                 links={
                   <>
+                    {!s.terminal && <RemoteButton s={s} look="bar" />}
                     <button type="button" data-tip={withKey("Open its folder, to see the changes", "ide")} onClick={() => void openInIde(s)}>
                       <CodeXml size={14} /> {ide}
                     </button>
@@ -391,13 +426,18 @@ export function SessionDetail({ s, variant }: { s: Session; variant: "drawer" | 
             {startedLabel(s.startedAt, now)} <span className="muted">· {duration(now - s.startedAt)} ago</span>
           </Row>
           <Row label="Runs in">
-            {where} <span className="muted mono">· pid {s.pid}</span>
+            {where} {!s.asleep && <span className="muted mono">· pid {s.pid}</span>}
           </Row>
+          {s.memoryMb !== null && (
+            <Row label="Memory">
+              {gigabytes(s.memoryMb)} <span className="muted">· with its MCP servers and commands</span>
+            </Row>
+          )}
         </dl>
 
         {!tmuxName && (
           <>
-            <MoveHere s={s} />
+            {opensHere(s) ? <OpenHere s={s} /> : <MoveHere s={s} />}
             <h4 className="detail-section">Conversation</h4>
             <Conversation pid={s.pid} />
           </>

@@ -1,13 +1,15 @@
 import { ArrowUpRight, Bell, BellOff, ChevronDown, CodeXml, Coffee, Ellipsis, LayoutDashboard, Monitor as Screen, Moon, Volume2, VolumeX } from "lucide-react";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { groupOf, lookOf, needsYou } from "../../../shared/state.ts";
 import type { RateWindow, Session, Snapshot } from "../../../shared/types.ts";
 import { playChime } from "../lib/alerts.ts";
 import { duration, plural } from "../lib/format.ts";
 import { native, openWallWindow } from "../lib/native.ts";
-import { act, api, isShell, needsYou, useOpenName, useStore } from "../store.ts";
-import { ApprovalCard, lastWords, openUrl, PrChip, QuestionCard, RemoteButton, taskLine } from "./Monitor.tsx";
+import { dismissNeed } from "../lib/sessionActions.ts";
+import { act, api, isShell, openConsole, opensHere, useOpenName, useStore } from "../store.ts";
+import { ApprovalCard, openUrl, PrChip, QuestionCard, RemoteButton, taskLine } from "./Monitor.tsx";
 import { GROUPS } from "./Overview.tsx";
-import { Meter, Spinner, StatusOrb, useNow } from "./Primitives.tsx";
+import { Meter, Since, Spinner, StateMark, useNow } from "./Primitives.tsx";
 import { Toasts } from "./Toasts.tsx";
 import { Logo } from "./TopBar.tsx";
 
@@ -16,16 +18,19 @@ function openDashboard(pid: number | null): void {
   else window.open("/", "cr-main");
 }
 
-function focusSession(s: Session): void {
-  // A session that runs here is typed to in its console, in the dashboard.
-  if (s.hosted) return openDashboard(s.pid);
+/** Opens it where you type to it: in its console in the dashboard, which one that sleeps gets first, or in its terminal. */
+async function focusSession(s: Session): Promise<void> {
+  if (opensHere(s)) {
+    const pid = await openConsole(s);
+    return pid ? openDashboard(pid) : undefined;
+  }
   void act(`${s.pid}:focus`, `/api/sessions/${s.pid}/focus`, {}, true);
   native?.hidePanel();
 }
 
 function Head({ sessions }: { sessions: Session[] }) {
   const connected = useStore((s) => s.connected);
-  const counts = GROUPS.map((g) => sessions.filter((s) => g.kinds.includes(s.activity.kind)).length);
+  const counts = GROUPS.map((g) => sessions.filter((s) => groupOf(s) === g.id).length);
   return (
     <header className="mb-head">
       <div className="mb-brand">
@@ -59,16 +64,17 @@ function Head({ sessions }: { sessions: Session[] }) {
 }
 
 function AskCard({ s }: { s: Session }) {
-  const now = useNow();
   const openIn = useOpenName(s);
+  const busy = useStore((st) => st.busy[`${s.pid}:dismiss`] || st.busy[`${s.pid}:wake`]);
   const a = s.activity;
-  const words = a.kind === "idle" ? lastWords(s) : null;
   return (
     <div className="mb-ask">
       <button type="button" className="mb-ask-head" onClick={() => openDashboard(s.pid)}>
-        <StatusOrb kind={a.kind} size={9} />
+        <StateMark s={s} size={9} />
         <span className="mb-name">{s.name}</span>
-        <span className="mb-time">{duration(now - a.since)}</span>
+        <span className="mb-time">
+          <Since at={a.since} />
+        </span>
       </button>
       {a.kind === "approval" ? (
         <ApprovalCard s={s} />
@@ -77,11 +83,16 @@ function AskCard({ s }: { s: Session }) {
       ) : (
         <div className="ask-card">
           <div className="ask-what">{a.label}</div>
-          {(words?.text ?? a.detail) && <div className="mb-ask-words">{words?.text ?? a.detail}</div>}
+          {a.detail && <div className="mb-ask-words">{a.detail}</div>}
           <div className="ask-buttons">
-            <button type="button" className="btn btn-approve btn-sm" onClick={() => focusSession(s)}>
+            <button type="button" className="btn btn-approve btn-sm" disabled={busy} onClick={() => void focusSession(s)}>
               Reply in {openIn}
             </button>
+            {a.askedYou && (
+              <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => dismissNeed(s)}>
+                Doesn't need me
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -89,20 +100,15 @@ function AskCard({ s }: { s: Session }) {
   );
 }
 
-function statusWord(s: Session): string {
-  return s.activity.kind === "background" ? "Background task" : s.activity.label;
-}
-
 function Row({ s }: { s: Session }) {
-  const now = useNow();
   const openIn = useOpenName(s);
   const a = s.activity;
   return (
-    <div className={`mb-row st-${a.kind}`} role="button" tabIndex={0} onClick={() => openDashboard(s.pid)} onKeyDown={(e) => e.key === "Enter" && openDashboard(s.pid)}>
-      <StatusOrb kind={a.kind} size={9} />
+    <div className={`mb-row st-${lookOf(s)}`} role="button" tabIndex={0} onClick={() => openDashboard(s.pid)} onKeyDown={(e) => e.key === "Enter" && openDashboard(s.pid)}>
+      <StateMark s={s} size={9} />
       <span className="mb-name">{s.name}</span>
       <span className="mb-status">
-        {statusWord(s)} · {duration(now - a.since)}
+        {a.label} · <Since at={a.since} />
       </span>
       <span className="mb-task">{taskLine(s) || s.repoName}</span>
       <span className="mb-tools">
@@ -114,7 +120,7 @@ function Row({ s }: { s: Session }) {
           aria-label={`Open in ${openIn}`}
           onClick={(e) => {
             e.stopPropagation();
-            focusSession(s);
+            void focusSession(s);
           }}
         >
           <CodeXml size={14} />
@@ -290,8 +296,8 @@ export function MenuBarPanel() {
   const sessions = snap.sessions.filter((s) => !isShell(s));
   const asks = sessions.filter(needsYou).sort((a, b) => a.activity.since - b.activity.since);
   const rest = sessions.filter((s) => !needsYou(s));
-  const active = rest.filter((s) => s.activity.kind !== "inactive");
-  const inactive = rest.filter((s) => s.activity.kind === "inactive");
+  const active = rest.filter((s) => groupOf(s) !== "inactive");
+  const inactive = rest.filter((s) => groupOf(s) === "inactive");
 
   return (
     <div ref={rootRef} className="mb" style={{ maxHeight }}>

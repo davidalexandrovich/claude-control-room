@@ -208,13 +208,16 @@ function Loading() {
 }
 
 /** A single session in its own window, for a second display. */
-function SessionWindow({ pid }: { pid: number }) {
+function SessionWindow() {
+  // Not the address's own number: the session gets another one when it falls asleep or wakes up.
+  const pid = useStore((s) => s.popout);
   const snap = useStore((s) => s.snapshot);
   const closing = useStore((s) => s.closing);
   const s = snap?.sessions.find((x) => x.pid === pid) ?? null;
   useEffect(() => {
     if (s) document.title = `${s.name} · Control Room`;
   }, [s?.name]);
+  useEffect(() => history.replaceState(null, "", `/?session=${pid}`), [pid]);
   if (!snap) return <Loading />;
   if (!s) return <div className="boot"><p>This session has ended.</p></div>;
   return (
@@ -238,7 +241,7 @@ export function App() {
   const visible = (snap?.sessions ?? []).filter((s) => matchesAccount(s, account) && matchesFilter(s, filter));
   useKeyboard(visible);
 
-  if (VIEW.sessionPid !== null) return <SessionWindow pid={VIEW.sessionPid} />;
+  if (VIEW.sessionPid !== null) return <SessionWindow />;
   if (!snap) return <Loading />;
   const byPid = (pid: number | null) => (pid === null ? null : (snap.sessions.find((s) => s.pid === pid) ?? null));
   const closingSession = byPid(closing);

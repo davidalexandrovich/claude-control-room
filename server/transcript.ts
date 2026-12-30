@@ -10,6 +10,22 @@ export interface ToolUse {
   at: string | null;
 }
 
+/** The end of a turn, as the conversation records it. */
+export interface TurnEnd {
+  at: number;
+  agents: number; // helper agents that still ran in the background then; the session goes on when they report back
+}
+
+/** A message the session sends itself later: a wake-up of its own, as /loop sets, or a scheduled task. */
+export interface Timer {
+  id: string; // the task's id, or WAKE_UP: a session has one wake-up at a time
+  at: number | null; // when it runs next; null when a repeating one ran already, as only its first time is recorded
+  every: string | null; // "Every 5 minutes" for one that repeats
+  madeAt: number;
+}
+
+export const WAKE_UP = "wake-up";
+
 export interface TranscriptState {
   path: string;
   offset: number; // bytes consumed so far
@@ -35,6 +51,14 @@ export interface TranscriptState {
   modeAt: number | null; // when that message was sent
   costUsd: number | null;
   lastAssistantText: string | null;
+  lastAssistantAt: number | null;
+  failed: boolean; // that text is Claude Code's own error, such as a used-up limit: the turn stopped there
+  answeredAt: number | null; // when you last wrote to it or stopped it, commands such as /model left out
+  turnEnd: TurnEnd | null; // the last one; a newer workedAt or heardAt means the next turn runs
+  workedAt: number | null; // when it last called a tool or got one's answer
+  heardAt: number | null; // when it last got something to answer: from you, another session, or a command that finished
+  timers: Timer[];
+  peerAt: number | null; // when it last wrote to another session or heard from one
   lastEntryAt: number | null;
   firstPrompt: string | null;
 }
@@ -70,6 +94,14 @@ export function emptyState(path: string): TranscriptState {
     modeAt: null,
     costUsd: null,
     lastAssistantText: null,
+    lastAssistantAt: null,
+    failed: false,
+    answeredAt: null,
+    turnEnd: null,
+    workedAt: null,
+    heardAt: null,
+    timers: [],
+    peerAt: null,
     lastEntryAt: null,
     firstPrompt: null,
   };
@@ -161,33 +193,51 @@ async function lastPromptBefore(path: string, end: number): Promise<number | nul
   return null;
 }
 
-/** Notes the branch work and folders in bytes 0 to `end`. Only a line with a commit, push, new branch, edit or cd is parsed. */
+const LONG_LINE = 16 * 1024;
+// What a raw line holds before it is worth parsing: a timer set or run, or one that a tool call changes.
+const TIMER_MARKS = ['"scheduledFor"', '"nextFireAt"', '"scheduled_task_fire"'];
+const TIMER_TOOL = /"name":"(?:CronDelete|ScheduleWakeup)"/;
+
+/**
+ * Notes the branch work, folders, pages and timers in bytes 0 to `end`. A long conversation has hundreds of megabytes,
+ * so each line is looked at as raw bytes, and only one that may hold such a thing is parsed.
+ */
 async function branchWorkBefore(state: TranscriptState, end: number): Promise<void> {
   let carry = Buffer.alloc(0); // the start of a line whose end is in the next chunk
   for (let from = 0; from < end; from += CHUNK) {
     const buf = Buffer.concat([carry, await readBytes(state.path, from, Math.min(end, from + CHUNK))]);
-    const nl = buf.lastIndexOf(0x0a);
-    carry = buf.subarray(nl + 1);
-    for (const raw of buf.subarray(0, nl + 1).toString("utf8").split("\n")) {
-      if (raw.includes('"artifact_id"')) {
-        const e = parse(raw);
-        if (e?.type === "user" && !e.isSidechain) noteArtifact(state, e.toolUseResult);
-      }
-      const shell = raw.includes("<bash-input>") || raw.includes('"name":"Bash"');
-      const branchy = shell && (BRANCH_WORK.test(raw) || raw.search(BRANCH_MADE) >= 0);
-      const moved = (shell && FOLDER_HINT.test(raw)) || EDIT_HINT.test(raw);
-      if (!branchy && !moved) continue;
-      const e = parse(raw);
-      if (!e || e.isMeta || e.isSidechain) continue;
-      const said = e.type === "user" ? userText(e) : null;
-      if (said?.startsWith("! ")) noteBranchWork(state, said.slice(2), e.gitBranch, e.cwd);
-      if (e.type !== "assistant" || !Array.isArray(e.message?.content)) continue;
-      for (const block of e.message.content) {
-        if (block?.type !== "tool_use") continue;
-        if (block.name === "Bash" && typeof block.input?.command === "string") noteBranchWork(state, block.input.command, e.gitBranch, e.cwd);
-        noteFolder(state, { id: "", name: String(block.name ?? ""), input: block.input ?? {}, at: null }, e.cwd);
-      }
+    let start = 0;
+    for (let nl = buf.indexOf(0x0a); nl >= 0; nl = buf.indexOf(0x0a, start)) {
+      noteLineBefore(state, buf.subarray(start, nl));
+      start = nl + 1;
     }
+    carry = buf.subarray(start);
+  }
+}
+
+function noteLineBefore(state: TranscriptState, line: Buffer): void {
+  // Most of the file is long answers of tools, such as pictures. Of the long lines only Claude's own count: files it wrote.
+  if (line.length > LONG_LINE && !line.toString("latin1", 0, 1000).includes('"role":"assistant"')) return;
+  const raw = line.toString("latin1"); // one byte per letter, which is the fastest to search
+  const tool = raw.includes('"name":"');
+  const page = raw.includes('"artifact_id"');
+  const timer = (tool && TIMER_TOOL.test(raw)) || TIMER_MARKS.some((m) => raw.includes(m));
+  const shell = (tool && raw.includes('"name":"Bash"')) || raw.includes("<bash-input>");
+  const branchy = shell && (BRANCH_WORK.test(raw) || raw.search(BRANCH_MADE) >= 0);
+  const moved = (shell && FOLDER_HINT.test(raw)) || (tool && EDIT_HINT.test(raw));
+  if (!page && !timer && !branchy && !moved) return;
+  const e = parse(line.toString("utf8"));
+  if (!e || e.isSidechain) return;
+  if (page && e.type === "user") noteArtifact(state, e.toolUseResult);
+  if (timer) noteTimer(state, e);
+  if ((!branchy && !moved) || e.isMeta) return;
+  const said = e.type === "user" ? userText(e) : null;
+  if (said?.startsWith("! ")) noteBranchWork(state, said.slice(2), e.gitBranch, e.cwd);
+  if (e.type !== "assistant" || !Array.isArray(e.message?.content)) return;
+  for (const block of e.message.content) {
+    if (block?.type !== "tool_use") continue;
+    if (block.name === "Bash" && typeof block.input?.command === "string") noteBranchWork(state, block.input.command, e.gitBranch, e.cwd);
+    noteFolder(state, { id: "", name: String(block.name ?? ""), input: block.input ?? {}, at: null }, e.cwd);
   }
 }
 
@@ -295,7 +345,10 @@ function applyEntry(state: TranscriptState, e: Entry): void {
       if (typeof e.totalCostUSD === "number") state.costUsd = e.totalCostUSD;
       return;
     case "system":
+      if (e.isSidechain) return;
       if (e.subtype === "local_command" && typeof e.content === "string") readCommandOutput(state, e.content);
+      if (e.subtype === "turn_duration") state.turnEnd = { at: timeOf(e) ?? state.lastEntryAt ?? 0, agents: Number(e.pendingBackgroundAgentCount) || 0 };
+      if (e.subtype === "scheduled_task_fire") noteTimer(state, e);
       return;
     case "user":
       if (e.isSidechain) return;
@@ -305,6 +358,44 @@ function applyEntry(state: TranscriptState, e: Entry): void {
       if (e.isSidechain) return;
       applyAssistant(state, e);
       return;
+  }
+}
+
+function timeOf(e: Entry): number | null {
+  const at = typeof e.timestamp === "string" ? Date.parse(e.timestamp) : NaN;
+  return Number.isNaN(at) ? null : at;
+}
+
+/** Keeps the list of timers that have not run yet, from the entries that set, stop and fire them. */
+function noteTimer(state: TranscriptState, e: Entry): void {
+  const drop = (id: unknown) => (state.timers = state.timers.filter((t) => t.id !== id));
+  if (e.type === "system") {
+    const task = state.timers.find((t) => t.id === e.taskId);
+    // A wake-up fires under an id of its own, which nothing recorded before.
+    if (!task) drop(WAKE_UP);
+    else if (task.every) task.at = null;
+    else drop(task.id);
+    return;
+  }
+  if (e.type === "assistant") {
+    for (const block of Array.isArray(e.message?.content) ? e.message.content : []) {
+      if (block?.type !== "tool_use") continue;
+      if (block.name === "CronDelete") drop(block.input?.id);
+      if (block.name === "ScheduleWakeup" && block.input?.stop === true) drop(WAKE_UP);
+    }
+    return;
+  }
+  const r = e.toolUseResult as Record<string, unknown> | null | undefined;
+  const madeAt = timeOf(e);
+  if (e.type !== "user" || !r || madeAt === null) return;
+  if (typeof r.scheduledFor === "number") {
+    drop(WAKE_UP);
+    // 0 when the wake-up was called off.
+    if (r.scheduledFor > madeAt) state.timers.push({ id: WAKE_UP, at: r.scheduledFor, every: null, madeAt });
+  } else if (typeof r.nextFireAt === "number" && typeof r.id === "string") {
+    drop(r.id);
+    const every = r.recurring === true ? (typeof r.humanSchedule === "string" && r.humanSchedule ? r.humanSchedule : "On a schedule") : null;
+    state.timers.push({ id: r.id, at: r.nextFireAt, every, madeAt });
   }
 }
 
@@ -379,19 +470,31 @@ function noteArtifact(state: TranscriptState, result: unknown): void {
 
 function applyUser(state: TranscriptState, e: Entry): void {
   noteArtifact(state, e.toolUseResult);
+  noteTimer(state, e);
+  const at = timeOf(e);
   const content = e.message?.content;
   if (Array.isArray(content)) {
     for (const block of content) {
       if (block?.type === "tool_result" && typeof block.tool_use_id === "string") {
         state.pending = state.pending.filter((p) => p.id !== block.tool_use_id);
+        state.workedAt = at ?? state.workedAt;
+        // A message that went to another session has an id; one to a helper agent of its own has none.
+        if (typeof e.toolUseResult?.msg_id === "string") state.peerAt = at ?? state.peerAt;
       }
     }
+  }
+  if (at !== null && startsTurn(e)) state.heardAt = at;
+  const peer = peerName(e);
+  if (peer !== null) {
+    state.peerAt = at ?? state.peerAt;
+    // Another session's words, never yours: they must not show, or count, as a message you sent.
+    if (e.isMeta !== true) state.chat.push({ role: "tool", text: peer ? `Got a message from “${peer}”` : "Got a message from another session", at: e.timestamp ?? null });
+    return;
   }
   if (e.isMeta) return;
   if (typeof e.permissionMode === "string") {
     state.mode = e.permissionMode;
-    const at = typeof e.timestamp === "string" ? Date.parse(e.timestamp) : NaN;
-    if (!Number.isNaN(at)) state.modeAt = at;
+    if (at !== null) state.modeAt = at;
   }
   const said = userText(e);
   if (said?.startsWith("! ")) noteBranchWork(state, said.slice(2), e.gitBranch, e.cwd);
@@ -400,18 +503,49 @@ function applyUser(state: TranscriptState, e: Entry): void {
     if (!state.firstPrompt && !said.startsWith("/") && isYours(e)) state.firstPrompt = said;
     state.pending = [];
     state.chat.push({ role: "user", text: said, at: e.timestamp ?? null });
-    const at = typeof e.timestamp === "string" ? Date.parse(e.timestamp) : NaN;
-    if (!Number.isNaN(at) && isYours(e)) state.lastPromptAt = Math.max(state.lastPromptAt ?? 0, at);
+    if (at !== null && isYours(e)) {
+      state.lastPromptAt = Math.max(state.lastPromptAt ?? 0, at);
+      // A command such as /model or `! git status` answers nothing: what the last reply asked is still open.
+      if (!/^[/!]/.test(said)) state.answeredAt = Math.max(state.answeredAt ?? 0, at);
+    }
+    if (at !== null && said === INTERRUPTED) state.turnEnd = { at, agents: 0 };
   }
 }
 
 /** A message you sent. Claude Code writes its own summary as a user message when it compacts; that one is not yours. */
 function isYours(e: Entry): boolean {
-  return !e.isMeta && !e.isSidechain && !e.isCompactSummary && !e.isVisibleInTranscriptOnly;
+  if (e.isMeta || e.isSidechain || e.isCompactSummary || e.isVisibleInTranscriptOnly) return false;
+  // Newer versions say who wrote it: "human", or another session, a helper agent, a finished command or a plugin.
+  return typeof e.origin?.kind !== "string" || e.origin.kind === "human";
 }
+
+/** Whether the entry gives Claude something to answer. A command such as /model, or a summary it wrote itself, does not. */
+function startsTurn(e: Entry): boolean {
+  const raw = rawText(e).trim();
+  if (!raw || e.isCompactSummary || raw.startsWith("[Request interrupted")) return false;
+  if (/^(<(command-|local-command|bash-)|Caveat:)/.test(raw)) return false;
+  return !e.isMeta || typeof e.origin?.kind === "string";
+}
+
+const FROM_PEER = /^\s*(?:Another Claude session sent a message:\s*)?<cross-session-message\b([^>]*)>/;
+
+/** The name of the session that sent this message, "" when it gave none; null for any other message. */
+function peerName(e: Entry): string | null {
+  const m = FROM_PEER.exec(rawText(e));
+  return m ? (/\bfrom-name="([^"]*)"/.exec(m[1])?.[1] ?? "") : null;
+}
+
+// Why a reply stopped there and nothing more comes in this turn.
+const TURN_ENDS = new Set(["end_turn", "stop_sequence", "max_tokens", "refusal"]);
 
 function applyAssistant(state: TranscriptState, e: Entry): void {
   const msg = e.message ?? {};
+  // "No response requested.": Claude Code's own stand-in for a reply, when it resumes a conversation that ends with a
+  // note such as a rename. What the last real reply asked is still open. An error it writes the same way does count.
+  if (msg.model === "<synthetic>" && e.isApiErrorMessage !== true) return;
+  const at = timeOf(e);
+  if (at !== null && TURN_ENDS.has(msg.stop_reason)) state.turnEnd = { at, agents: 0 };
+  noteTimer(state, e);
   if (typeof msg.model === "string" && msg.model !== "<synthetic>") state.model = msg.model;
   const content = Array.isArray(msg.content) ? msg.content : [];
   const texts: string[] = [];
@@ -421,6 +555,7 @@ function applyAssistant(state: TranscriptState, e: Entry): void {
     } else if (block?.type === "tool_use" && typeof block.id === "string") {
       const use: ToolUse = { id: block.id, name: String(block.name ?? "tool"), input: block.input ?? {}, at: e.timestamp ?? null };
       state.pending.push(use);
+      state.workedAt = at ?? state.workedAt;
       if (use.name === "Bash" && typeof use.input.command === "string") noteBranchWork(state, use.input.command, e.gitBranch, e.cwd);
       noteFolder(state, use, e.cwd);
       const p = describeTool(use.name, use.input);
@@ -430,25 +565,31 @@ function applyAssistant(state: TranscriptState, e: Entry): void {
   if (texts.length) {
     const text = texts.join("\n\n");
     state.lastAssistantText = text;
+    state.lastAssistantAt = at ?? state.lastAssistantAt;
+    state.failed = e.isApiErrorMessage === true;
     state.chat.push({ role: "assistant", text, at: e.timestamp ?? null });
   }
 }
 
+const INTERRUPTED = "⏹ Interrupted";
 const NOISE = /<(system-reminder|local-command-stdout|local-command-stderr|local-command-caveat|task-notification|command-message)>[\s\S]*?<\/\1>/g;
+
+/** The text of a user entry as it was sent, "" when it only holds a tool's answer. */
+function rawText(e: Entry): string {
+  const content = e.message?.content;
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  const parts: string[] = [];
+  for (const block of content) {
+    if (block?.type === "text" && typeof block.text === "string") parts.push(block.text);
+    else if (block?.type === "image") parts.push("[image]");
+  }
+  return parts.join("\n");
+}
 
 /** The words a person typed, or null for tool results and machine-made messages. */
 export function userText(e: Entry): string | null {
-  const content = e.message?.content;
-  let raw = "";
-  if (typeof content === "string") raw = content;
-  else if (Array.isArray(content)) {
-    const parts: string[] = [];
-    for (const block of content) {
-      if (block?.type === "text" && typeof block.text === "string") parts.push(block.text);
-      else if (block?.type === "image") parts.push("[image]");
-    }
-    raw = parts.join("\n");
-  }
+  const raw = rawText(e);
   if (!raw) return null;
   const command = /<command-name>\s*([^<]+?)\s*<\/command-name>/.exec(raw);
   if (command) {
@@ -463,7 +604,7 @@ export function userText(e: Entry): string | null {
     .replace(/<pasted_content[^>]*>[\s\S]*?<\/pasted_content[^>]*>/g, "[pasted text]")
     .trim();
   if (!text) return null;
-  if (text.startsWith("[Request interrupted")) return "⏹ Interrupted";
+  if (text.startsWith("[Request interrupted")) return INTERRUPTED;
   if (text.startsWith("Caveat:")) return null;
   return text;
 }

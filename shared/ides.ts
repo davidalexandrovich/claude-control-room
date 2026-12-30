@@ -48,12 +48,13 @@ export function ideName(id: IdeId): string {
 
 /**
  * Where "Open in …" takes a session: a session that runs in Control Room to its console, tmux to Terminal, a session
- * in an IDE's terminal to that IDE, the rest to the Settings choice.
+ * in an IDE's terminal to that IDE, the rest to the Settings choice. One that sleeps, or runs in the background, has no
+ * terminal: it gets a console here.
  */
 export type OpenTarget = { kind: "console" } | { kind: "tmux" } | { kind: "ide"; ide: IdeId };
 
-export function openTarget(s: { tmux: string | null; ide: IdeId | null; hosted?: boolean }, chosen: IdeId): OpenTarget {
-  if (s.hosted) return { kind: "console" };
+export function openTarget(s: { tmux: string | null; ide: IdeId | null; hosted?: boolean; asleep?: boolean; jobId?: string | null }, chosen: IdeId): OpenTarget {
+  if (s.hosted || s.asleep || (s.jobId && !s.tmux && !s.ide)) return { kind: "console" };
   if (s.tmux) return { kind: "tmux" };
   return { kind: "ide", ide: s.ide ?? chosen };
 }

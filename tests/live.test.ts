@@ -1,0 +1,194 @@
+// The phone, rename, sleep and wake paths from end to end: the real server code types into a real tmux, where a
+// stand-in for Claude Code runs (stand-in-claude.mjs). Everything is in a home folder and on a tmux server of the test's own.
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { phoneButton } from "../shared/phone.ts";
+import type { Session } from "../shared/types.ts";
+
+const home = realpathSync(mkdtempSync(join(tmpdir(), "cr-live-")));
+const work = join(home, "work");
+const bin = join(home, "bin");
+const SOCKET = `cr-live-${process.pid}`;
+process.env.HOME = home;
+process.env.SHELL = "/bin/zsh";
+process.env.CONTROL_ROOM_TMUX_SOCKET = SOCKET;
+delete process.env.CONTROL_ROOM_DIR;
+
+const TMUX = ["/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux"].find((p) => existsSync(p));
+const read = (name: string) => (existsSync(join(home, name)) ? readFileSync(join(home, name), "utf8").trim().split("\n") : []);
+
+describe.skipIf(!TMUX)("a session from start to sleep and back", () => {
+  let actions: typeof import("../server/actions.ts");
+  let hosted: typeof import("../server/hosted.ts");
+  let sleeping: typeof import("../server/sleeping.ts");
+  let typing: typeof import("../server/typing.ts");
+  let names: typeof import("../server/names.ts");
+  let monitor: import("../server/monitor.ts").Monitor;
+  let pid = 0;
+  let id = "";
+
+  const now = async (): Promise<Session> => {
+    await monitor.fresh();
+    return monitor.snapshot!.sessions.find((s) => s.sessionId === id)!;
+  };
+  const file = () => JSON.parse(readFileSync(join(home, ".claude", "sessions", `${pid}.json`), "utf8")) as { name: string; bridgeSessionId?: string };
+  const type = async (text: string) => {
+    const s = await now();
+    execFileSync(TMUX!, ["-L", SOCKET, "send-keys", "-t", `=${hosted.hostedName(s.tmux)}:`, "-l", text]);
+    await new Promise((r) => setTimeout(r, 200));
+  };
+  const CLEAR = "\u0015";
+  const box = async () => (await typing.boxOf(await now()))!;
+
+  beforeAll(async () => {
+    for (const dir of [work, bin, join(home, ".claude-control-room")]) mkdirSync(dir, { recursive: true });
+    const standIn = join(import.meta.dirname, "stand-in-claude.mjs");
+    // Under the name claude, as ps shows the real one.
+    writeFileSync(join(bin, "claude"), `#!/bin/bash\nexec -a claude "${process.execPath}" "${standIn}" "$@"\n`, { mode: 0o755 });
+    // A login shell sorts PATH anew, so its own file puts the stand-in first.
+    writeFileSync(join(home, ".zprofile"), `export PATH="${bin}:$PATH"\n`);
+    writeFileSync(join(home, ".claude-control-room", "config.json"), JSON.stringify({ aiSummaries: false, skipMcpServers: ["db"] }));
+    const proc = await import("../server/proc.ts");
+    proc.CHILD_ENV.PATH = `${bin}:${proc.CHILD_ENV.PATH}`;
+    await (await import("../server/config.ts")).loadSettings();
+    actions = await import("../server/actions.ts");
+    hosted = await import("../server/hosted.ts");
+    sleeping = await import("../server/sleeping.ts");
+    typing = await import("../server/typing.ts");
+    names = await import("../server/names.ts");
+    monitor = new (await import("../server/monitor.ts")).Monitor();
+
+    const r = await actions.newSession(monitor, { cwd: work });
+    expect(r).toMatchObject({ ok: true, message: "Started" });
+    pid = r.pid!;
+    id = monitor.snapshot!.sessions.find((s) => s.pid === pid)!.sessionId;
+    const folder = join(home, ".claude", "projects", work.replace(/[^a-zA-Z0-9]/g, "-"));
+    mkdirSync(folder, { recursive: true });
+    const at = new Date().toISOString();
+    const said = { type: "user", message: { content: "Fix the cart" }, timestamp: at };
+    const reply = { type: "assistant", message: { model: "claude-opus-5-5", stop_reason: "end_turn", content: [{ type: "text", text: "It is fixed. Should I push it?" }] }, timestamp: at };
+    writeFileSync(join(folder, `${id}.jsonl`), `${JSON.stringify(said)}\n${JSON.stringify(reply)}\n`);
+  }, 30_000);
+
+  afterAll(() => {
+    try {
+      execFileSync(TMUX!, ["-L", SOCKET, "kill-server"], { stdio: "ignore" });
+    } catch {
+      /* already gone */
+    }
+  });
+
+  it("starts it without the MCP servers that Settings leaves out", () => {
+    const args = JSON.parse(read("started.log")[0]) as string[];
+    expect(args.slice(0, 2)).toEqual(["--settings", '{"deniedMcpServers":[{"serverName":"db"}]}']);
+  });
+
+  it("puts it on the phone under the name of its tile, and sends Claude no message", async () => {
+    await names.saveName(id, "Cart: fix #812");
+    expect(await now()).toMatchObject({ name: "Cart: fix #812", activity: { askedYou: true, ask: "Should I push it?" } });
+    const r = await actions.startRemoteControl(monitor, pid);
+    expect(r).toMatchObject({ ok: true, message: "On your phone now as “Cart: fix #812”. Open the Claude app and tap Code." });
+    expect(file()).toMatchObject({ name: "Cart: fix #812", bridgeSessionId: "session_01StandIn" });
+    const s = await now();
+    expect(s).toMatchObject({ remoteUrl: "https://claude.ai/code/session_01StandIn", remoteName: null });
+    expect(phoneButton(s).does).toBe("open");
+    // A second click does not type the command again: that would open a menu in the terminal.
+    expect((await actions.startRemoteControl(monitor, pid)).message).toBe("It is already on your phone.");
+    expect(read("to-claude.log")).toEqual([]);
+  });
+
+  it("renames it on the phone too, and leaves a message you are typing in its place", async () => {
+    await type("half a mess");
+    void monitor.tick(); // one runs already, as it often does: it read the old name
+    expect((await actions.renameSession(monitor, pid, "Cart tests")).message).toBe("Renamed to “Cart tests”, on your phone too");
+    expect([file().name, monitor.snapshot!.sessions[0].name, monitor.snapshot!.sessions[0].remoteName]).toEqual(["Cart tests", "Cart tests", null]);
+    expect(await box()).toEqual({ typed: "half a mess", stashed: false });
+    // A command you began waits aside until the key for it, so that one is pressed for you.
+    await type(`${CLEAR}/mod`);
+    await actions.renameSession(monitor, pid, "Cart of a customer");
+    expect([file().name, await box()]).toEqual(["Cart of a customer", { typed: "/mod", stashed: false }]);
+    // Claude Code keeps one message aside: a second would push it out, so nothing is typed.
+    await type("\u0013more words");
+    expect((await actions.renameSession(monitor, pid, "Cart")).message).toMatch(/^Renamed to “Cart” here\. Click its phone button/);
+    expect([file().name, await box()]).toEqual(["Cart of a customer", { typed: "more words", stashed: true }]);
+    expect(read("to-claude.log")).toEqual([]);
+  });
+
+  it("gives the phone the right name with one click, when it shows another", async () => {
+    const s = await now();
+    expect([s.name, s.remoteName, phoneButton(s).does]).toEqual(["Cart", "Cart of a customer", "send"]);
+    expect(await actions.startRemoteControl(monitor, pid)).toMatchObject({ ok: false, message: expect.stringMatching(/two messages you have not sent/) });
+    await type(CLEAR);
+    expect((await actions.startRemoteControl(monitor, pid)).message).toBe("Your phone shows it as “Cart” now.");
+    expect([file().name, (await now()).remoteName]).toEqual(["Cart", null]);
+    expect(read("to-claude.log")).toEqual([]);
+  });
+
+  it("answers a question without sending the words you were typing", async () => {
+    const asks = () => vi.waitFor(async () => expect((await now()).activity.kind).toBe("approval"), 5_000);
+    await type(`${CLEAR}\u0013${CLEAR}ask me\r`);
+    await type("half a mess"); // while it works; the question opens after that
+    await asks();
+    expect((await box()).typed).toBe("half a mess");
+    expect(await actions.answerPermission(monitor, pid, true)).toEqual({ ok: true, message: "Approved" });
+    expect([read("answers.log"), await box()]).toEqual([["yes"], { typed: "half a mess", stashed: false }]);
+    await type(`${CLEAR}ask me\r`);
+    await asks();
+    expect(await actions.answerPermission(monitor, pid, false)).toEqual({ ok: true, message: "Rejected" });
+    expect(read("answers.log")).toEqual(["yes", "no"]);
+    expect(read("to-claude.log")).toEqual(["ask me", "ask me"]);
+    await type("more words\u0013");
+  });
+
+  it("does not sleep over a message you have not sent, nor over one set aside", async () => {
+    const refused = { ok: false, message: expect.stringMatching(/message you have not sent/) };
+    expect(await box()).toEqual({ typed: "", stashed: true });
+    expect(await sleeping.sleepSession(monitor, pid)).toMatchObject(refused);
+    await type("\u0013");
+    expect(await sleeping.sleepSession(monitor, pid)).toMatchObject(refused);
+    await type(CLEAR);
+  });
+
+  it("sleeps: its process ends, its tile and what it asked you stay", async () => {
+    expect(await sleeping.sleepSession(monitor, pid)).toMatchObject({ ok: true, message: expect.stringMatching(/^“Cart” sleeps now\./) });
+    expect(existsSync(join(home, ".claude", "sessions", `${pid}.json`))).toBe(false);
+    expect((await hosted.hostedSessions())!.size).toBe(0);
+    const s = await now();
+    expect(s).toMatchObject({ name: "Cart", asleep: true, hosted: false, tmux: null, remoteUrl: null, activity: { askedYou: true } });
+    expect(s.pid).not.toBe(pid);
+    expect(monitor.snapshot!.sessions).toHaveLength(1);
+    pid = s.pid;
+  });
+
+  it("wakes where it stopped, once, whoever clicks how often", async () => {
+    const [a, b] = await Promise.all([sleeping.wakeSession(monitor, pid), sleeping.wakeSession(monitor, pid)]);
+    expect(a).toMatchObject({ ok: true, message: "It is awake again." });
+    expect(b.pid).toBe(a.pid);
+    pid = a.pid!;
+    expect(await now()).toMatchObject({ pid, name: "Cart", asleep: false, hosted: true });
+    expect(file().name).toBe("Cart");
+    expect(read("started.log")).toHaveLength(2);
+    expect(JSON.parse(read("started.log")[1])).toEqual(["--name", "Cart", "--model", "claude-opus-5-5", "--settings", '{"deniedMcpServers":[{"serverName":"db"}]}', "--resume", id]);
+  });
+
+  it("goes to the phone from its sleep: the button wakes it first", async () => {
+    await sleeping.sleepSession(monitor, pid);
+    const r = await actions.startRemoteControl(monitor, (await now()).pid);
+    expect(r).toMatchObject({ ok: true, message: "On your phone now as “Cart”. Open the Claude app and tap Code." });
+    pid = r.pid!;
+    expect(file()).toMatchObject({ name: "Cart", bridgeSessionId: "session_01StandIn" });
+    expect(read("to-claude.log")).toEqual(["ask me", "ask me"]);
+  });
+
+  it("closes asleep too, and its tile goes", async () => {
+    await sleeping.sleepSession(monitor, pid);
+    const s = await now();
+    expect(s.asleep).toBe(true);
+    expect((await actions.closeSession(monitor, s.pid, { close: true, deleteWorktree: false, force: false })).ok).toBe(true);
+    expect(await now()).toBeUndefined();
+    expect(readFileSync(join(home, ".claude-control-room", "asleep.json"), "utf8").trim()).toBe("{}");
+  });
+});

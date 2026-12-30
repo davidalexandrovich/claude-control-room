@@ -1,15 +1,15 @@
 import { SquareTerminal } from "lucide-react";
 import { motion } from "motion/react";
 import { Fragment, useCallback, useEffect } from "react";
+import { lookOf, needsYou } from "../../../shared/state.ts";
 import type { Session } from "../../../shared/types.ts";
 import { useDragOrder } from "../lib/dragOrder.ts";
 import { useFolderDrag } from "../lib/folderDrag.ts";
-import { duration } from "../lib/format.ts";
 import { dragFrom, keepSizes, setFocusListWidth } from "../lib/resize.ts";
-import { isShell, needsYou, openMenu, setState, toggleMark, useStore } from "../store.ts";
+import { isShell, openMenu, setState, toggleMark, useStore } from "../store.ts";
 import { FolderHead } from "./Folders.tsx";
 import { MarkKey } from "./Marks.tsx";
-import { StatusOrb, useNow } from "./Primitives.tsx";
+import { Since, StateMark } from "./Primitives.tsx";
 import { SessionDetail } from "./SessionDetail.tsx";
 
 /**
@@ -31,7 +31,6 @@ export function FocusView({ sessions, empty }: { sessions: Session[]; empty: Rea
   const folded = useStore((s) => s.folded);
   const folders = useStore((s) => s.snapshot?.folders) ?? [];
   const listWidth = useStore((s) => s.focusListWidth);
-  const now = useNow();
   // The pick stays on show even when the filter no longer lists it.
   const current = all.find((s) => s.pid === selected) ?? sessions.find(needsYou) ?? sessions[0] ?? null;
   // Whatever is on show becomes the pick, so a re-sort or a new question doesn't swap it.
@@ -87,19 +86,19 @@ export function FocusView({ sessions, empty }: { sessions: Session[]; empty: Rea
                   layout
                   key={s.sessionId}
                   type="button"
-                  className={`focus-row st-${s.activity.kind} ${isShell(s) ? "is-terminal" : ""} ${current?.pid === s.pid ? "is-on" : ""} ${menuPid === s.pid ? "has-menu" : ""} ${marked.includes(s.pid) ? "is-marked" : ""}`}
+                  className={`focus-row st-${lookOf(s)} ${isShell(s) ? "is-terminal" : ""} ${current?.pid === s.pid ? "is-on" : ""} ${menuPid === s.pid ? "has-menu" : ""} ${marked.includes(s.pid) ? "is-marked" : ""}`}
                   onClick={(e) => (e.metaKey ? toggleMark(s.pid) : setState({ selected: s.pid }))}
                   onContextMenu={(e) => openMenu(e, s.pid)}
                   data-pid={s.pid}
                   draggable
                 >
                   <MarkKey s={s} label={i < 9 ? String(i + 1) : ""} tip={i < 9 ? `Press ${i + 1} to show it` : undefined} />
-                  {isShell(s) ? <SquareTerminal size={12} className="term-mark" aria-label="Terminal" /> : <StatusOrb kind={s.activity.kind} size={9} />}
+                  {isShell(s) ? <SquareTerminal size={12} className="term-mark" aria-label="Terminal" /> : <StateMark s={s} size={9} />}
                   <span className="focus-row-text">
                     <span className="focus-row-name">{s.name}</span>
                     <span className="focus-row-status">
                       {s.account && <span className="focus-row-account">{s.account.label} · </span>}
-                      {s.activity.label} · {duration(now - s.activity.since)}
+                      {s.activity.label} · <Since at={s.activity.since} />
                     </span>
                   </span>
                 </motion.button>

@@ -1,5 +1,7 @@
-import type { Session, Snapshot } from "../../../shared/types.ts";
-import { getState, isShell, setState } from "../store.ts";
+import { alertsFor } from "../../../shared/alerts.ts";
+import { needsYou } from "../../../shared/state.ts";
+import type { Snapshot } from "../../../shared/types.ts";
+import { isShell, setState } from "../store.ts";
 import { native } from "./native.ts";
 
 let audio: AudioContext | null = null;
@@ -66,47 +68,15 @@ function showNotification(title: string, body: string, pid: number): void {
   else if (Notification.permission !== "denied") void Notification.requestPermission().then((p) => p === "granted" && fire());
 }
 
-const workingSince = new Map<string, number>();
+const ended = new Set<string>(); // sessions whose turn just ended, until it is clear whether they need you
 
-/** Compares two snapshots and raises a desktop notice and a chime for what changed. */
+/** Compares two snapshots, and raises a desktop notice and a chime for what changed. */
 export function alertOnChange(prev: Snapshot | null, next: Snapshot): void {
   const cfg = next.settings;
-  const before = new Map((prev?.sessions ?? []).map((s) => [s.sessionId, s]));
-  let chime: Chime | null = null;
-  for (const s of next.sessions) {
-    if (isShell(s)) continue; // a command that ends in a terminal is no news; an agent that finishes is
-    const old = before.get(s.sessionId);
-    if (s.activity.kind === "working" && !workingSince.has(s.sessionId)) workingSince.set(s.sessionId, s.activity.since);
-    if (!prev || !old || old.activity.kind === s.activity.kind) continue;
-    const event = describe(old, s);
-    if (s.activity.kind !== "working") workingSince.delete(s.sessionId);
-    if (!event) continue;
-    if (cfg.notifications && (event.chime === "attention" || !document.hasFocus())) showNotification(event.title, event.body, s.pid);
-    if (event.chime === "attention" || chime === null) chime = event.chime;
-  }
-  if (chime && cfg.sounds) playChime(chime);
-  const waiting = next.sessions.filter((s) => ["approval", "question", "waiting"].includes(s.activity.kind));
-  native?.setBadge(waiting.length, waiting.map((s) => ({ pid: s.pid, name: s.name, label: s.activity.label })));
-  if (getState().selected !== null && !next.sessions.some((s) => s.pid === getState().selected)) setState({ selected: null });
-}
-
-function describe(old: Session, s: Session): { title: string; body: string; chime: Chime } | null {
-  const k = s.activity.kind;
-  if (k === "approval") return { title: `${s.name} needs your approval`, body: s.activity.detail ?? "A tool wants to run", chime: "attention" };
-  if (k === "question") return { title: `${s.name} asked you a question`, body: s.activity.detail ?? "", chime: "attention" };
-  if (k === "waiting") return { title: `${s.name} is waiting for you`, body: s.activity.detail ?? "", chime: "attention" };
-  if (old.activity.kind === "working" && (k === "idle" || k === "background")) {
-    const started = workingSince.get(s.sessionId) ?? old.activity.since;
-    if (Date.now() - started < 15_000) return null;
-    // Its screen stood still: done, or asking to run something. Only its console can tell.
-    if (s.agent) return { title: `${s.name} stopped`, body: "Check its console: it may be done, or asking you something.", chime: "attention" };
-    const asked = s.activity.askedYou;
-    const last = [...s.chat].reverse().find((c) => c.role === "assistant")?.text ?? "";
-    return {
-      title: asked ? `${s.name} is waiting for your reply` : `${s.name} finished`,
-      body: (s.summary.now ?? last).slice(0, 180),
-      chime: asked ? "attention" : "done",
-    };
-  }
-  return null;
+  const alerts = alertsFor(prev, next, ended);
+  for (const a of alerts) if (cfg.notifications && (a.tone === "attention" || !document.hasFocus())) showNotification(a.title, a.body, a.pid);
+  if (alerts.length && cfg.sounds) playChime(alerts.some((a) => a.tone === "attention") ? "attention" : "done");
+  // The number on the app's icon is the one of the Needs you tab.
+  const waiting = next.sessions.filter((s) => !isShell(s) && needsYou(s));
+  native?.setBadge(waiting.length, waiting.map((s) => ({ pid: s.pid, name: s.name, label: s.activity.ask ?? s.activity.label })));
 }

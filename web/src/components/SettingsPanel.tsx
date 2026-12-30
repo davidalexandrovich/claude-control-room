@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { IDES } from "../../../shared/ides.ts";
 import type { Snapshot } from "../../../shared/types.ts";
 import { playChime } from "../lib/alerts.ts";
+import { gigabytes } from "../lib/format.ts";
 import { native } from "../lib/native.ts";
 import { act, api, setState, toast, useStore } from "../store.ts";
 import { Toggle } from "./Primitives.tsx";
@@ -27,6 +28,55 @@ function Line(props: { title: string; text: React.ReactNode; children: React.Rea
 
 function State({ ok, text }: { ok: boolean; text: string }) {
   return <span className={`state-dot ${ok ? "is-ok" : ""}`}>{text}</span>;
+}
+
+const SLEEP_AFTER = [30, 60, 120, 240, 480, 1440, 0];
+
+/** What sessions may use of the Mac's memory: how long an idle one stays awake, and which MCP servers a new one starts. */
+function MemorySettings({ snap }: { snap: Snapshot }) {
+  const cfg = snap.settings;
+  const save = (patch: object) => void api("/api/settings", patch);
+  const { sessionsMb, serversMb, totalMb } = snap.memory;
+  const servers = [...new Set([...snap.setup.mcpServers, ...cfg.skipMcpServers])];
+  const toggle = (name: string, on: boolean) => save({ skipMcpServers: on ? cfg.skipMcpServers.filter((n) => n !== name) : [...cfg.skipMcpServers, name] });
+  return (
+    <>
+      <Line
+        title="Put a session to sleep after"
+        text={`An idle session here still holds its memory${sessionsMb === null ? "" : ` (all sessions use ${gigabytes(sessionsMb)} of ${Math.round(totalMb / 1024)} GB now)`}. Asleep, its process ends, its tile and conversation stay, and opening it wakes it. One that waits on a timer, is on your phone, coordinates a folder or has a message you did not send stays awake; one with claims stays awake for 12 hours.`}
+      >
+        <select className="select" value={cfg.sleepAfterMinutes} onChange={(e) => save({ sleepAfterMinutes: Number(e.target.value) })}>
+          {[...new Set([...SLEEP_AFTER, cfg.sleepAfterMinutes])].map((m) => (
+            <option key={m} value={m}>
+              {m === 0 ? "Never" : m < 60 ? `${m} min` : m === 1440 ? "1 day" : `${m / 60} h`}
+            </option>
+          ))}
+        </select>
+      </Line>
+      {servers.length > 0 && (
+        <div className="set-line set-line-stack">
+          <div className="set-text">
+            <b>MCP servers for sessions started here</b>
+            <span>
+              Each session starts its own copy of every MCP server that runs on this Mac
+              {serversMb === null ? "" : `; in an average session they use ${gigabytes(serversMb)} now`}. A session you start or wake here leaves out the ones you click off. The
+              others keep theirs until they start again.
+            </span>
+          </div>
+          <div className="ctx-pills" role="group" aria-label="MCP servers">
+            {servers.map((name) => {
+              const on = !cfg.skipMcpServers.includes(name);
+              return (
+                <button key={name} type="button" role="checkbox" aria-checked={on} className={`ctx-pill ${on ? "is-on" : ""}`} onClick={() => toggle(name, !on)}>
+                  {name}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </>
+  );
 }
 
 export function SettingsPanel({ snap }: { snap: Snapshot }) {
@@ -90,7 +140,7 @@ export function SettingsPanel({ snap }: { snap: Snapshot }) {
           )}
 
           <h4 className="set-section">Sessions</h4>
-          <Line title="Plain-English summaries" text="A short Haiku call describes each session's task for anyone to read. Uses your Claude plan, about 0.03¢ each.">
+          <Line title="Plain-English summaries" text="A short Haiku call describes each session's task for anyone to read, and sees when its last reply waits for you. Uses your Claude plan, about 0.04¢ each.">
             <Toggle label="Plain-English summaries" on={cfg.aiSummaries} onChange={(on) => save({ aiSummaries: on })} />
           </Line>
           <Line title="Call a session inactive after" text="Idle sessions turn grey after this long.">
@@ -102,6 +152,7 @@ export function SettingsPanel({ snap }: { snap: Snapshot }) {
               ))}
             </select>
           </Line>
+          <MemorySettings snap={snap} />
           <Line title="Open other sessions in" text="A session in an IDE's terminal opens in that IDE. The others open their folder in the IDE you pick here.">
             <select className="select" value={cfg.ide} onChange={(e) => save({ ide: e.target.value })}>
               {/* Every IDE stays listed: macOS can still find one that is not in Applications. */}

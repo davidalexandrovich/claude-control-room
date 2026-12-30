@@ -1,14 +1,14 @@
-import { ArrowUpRight, Check, CircleCheck, Coffee, FolderGit2, Minus, Moon, RefreshCw, Sparkles, UserRound } from "lucide-react";
+import { ArrowUpRight, Check, CircleCheck, Coffee, FolderGit2, MemoryStick, Minus, Moon, RefreshCw, Sparkles, UserRound } from "lucide-react";
 import { type CSSProperties, useRef } from "react";
-import type { AgentUsage, RateWindow, Session, Snapshot, Usage } from "../../../shared/types.ts";
-import { duration, resetLabel } from "../lib/format.ts";
+import { groupOf, needsYou } from "../../../shared/state.ts";
+import type { AgentUsage, Group, RateWindow, Session, Snapshot, Usage } from "../../../shared/types.ts";
+import { duration, gigabytes, resetLabel } from "../lib/format.ts";
 import {
   accountChoices,
   accountFilterOf,
   act,
   matchesAccount,
   isShell,
-  needsYou,
   openMenu,
   openSession,
   remember,
@@ -18,20 +18,20 @@ import {
   type Filter,
 } from "../store.ts";
 import { openUrl, PrChip } from "./Monitor.tsx";
-import { Meter, StatusOrb, Toggle, useNow } from "./Primitives.tsx";
+import { Meter, Since, StateMark, Toggle, useNow } from "./Primitives.tsx";
 import { CARD_SIZE, CARDS, cardColumns, type CardId, dragGap } from "../lib/cards.ts";
 import { minimizeCard, restoreCard, setCardWidths } from "../lib/overview.ts";
 import { dragFrom } from "../lib/resize.ts";
 
-export const GROUPS: { id: Filter; label: string; kinds: string[]; color: string }[] = [
-  { id: "working", label: "working", kinds: ["working", "background"], color: "var(--working)" },
-  { id: "attention", label: "need you", kinds: ["approval", "question", "waiting"], color: "var(--approval)" },
-  { id: "idle", label: "idle", kinds: ["idle"], color: "var(--idle)" },
-  { id: "inactive", label: "inactive", kinds: ["inactive"], color: "var(--inactive)" },
+export const GROUPS: { id: Group; label: string; color: string }[] = [
+  { id: "working", label: "working", color: "var(--working)" },
+  { id: "needs", label: "need you", color: "var(--approval)" },
+  { id: "idle", label: "idle", color: "var(--idle)" },
+  { id: "inactive", label: "inactive", color: "var(--inactive)" },
 ];
 
 function SessionsCard({ sessions }: { sessions: Session[] }) {
-  const counts = GROUPS.map((g) => sessions.filter((s) => g.kinds.includes(s.activity.kind)).length);
+  const counts = GROUPS.map((g) => sessions.filter((s) => groupOf(s) === g.id).length);
   // A selector must give the same value back each time, so the list is made from the snapshot here.
   const choices = accountChoices(useStore((s) => s.snapshot));
   const account = useStore(accountFilterOf);
@@ -78,7 +78,6 @@ function SessionsCard({ sessions }: { sessions: Session[] }) {
 }
 
 function AttentionCard({ sessions }: { sessions: Session[] }) {
-  const now = useNow();
   const busy = useStore((s) => s.busy);
   const list = sessions.filter(needsYou).sort((a, b) => a.activity.since - b.activity.since);
   return (
@@ -100,11 +99,11 @@ function AttentionCard({ sessions }: { sessions: Session[] }) {
             const reachable = s.vscodeLinked || !!s.tmux;
             return (
               <li key={s.pid} className="attn-row" onClick={() => setState({ drawer: s.pid, selected: s.pid })} onContextMenu={(e) => openMenu(e, s.pid)}>
-                <StatusOrb kind={s.activity.kind} size={9} />
+                <StateMark s={s} size={9} />
                 <div className="attn-text">
                   <span className="attn-name">{s.name}</span>
                   <span className="attn-what">
-                    {s.activity.kind === "idle" ? "Waiting for your reply" : (s.activity.detail ?? s.activity.label)} · {duration(now - s.activity.since)}
+                    {s.activity.detail ?? s.activity.label} · <Since at={s.activity.since} />
                   </span>
                 </div>
                 {s.activity.kind === "approval" && reachable ? (
@@ -354,7 +353,7 @@ function UsageCard({ snap }: { snap: Snapshot }) {
           type="button"
           className="btn btn-ghost btn-sm"
           disabled={busy.switch}
-          data-tip="Sign in to Claude Code with another account, in a private browser window"
+          data-tip="Sign in to Claude Code with another account, in your browser"
           onClick={() => void act("switch", "/api/account/switch")}
         >
           <RefreshCw size={13} /> Switch account
@@ -400,7 +399,34 @@ function MacCard({ snap }: { snap: Snapshot }) {
           Clean up
         </button>
       </div>
+      <MemoryRow snap={snap} />
     </section>
+  );
+}
+
+/** What the sessions use of the Mac's memory. An idle one gives its part back while it sleeps. */
+function MemoryRow({ snap }: { snap: Snapshot }) {
+  const busy = useStore((s) => s.busy.memory);
+  const { totalMb, sessionsMb, pressure } = snap.memory;
+  const asleep = snap.sessions.filter((s) => s.asleep).length;
+  const minutes = snap.settings.sleepAfterMinutes;
+  const rule = minutes ? `Sessions idle for ${duration(minutes * 60_000)} sleep by themselves` : "Idle sessions stay awake (Settings)";
+  return (
+    <div className="mac-row">
+      <span className={`mac-icon ${pressure !== "normal" ? "is-short" : ""}`}>
+        <MemoryStick size={18} />
+      </span>
+      <div className="mac-text" data-tip={rule}>
+        <b>Memory{sessionsMb !== null && ` ${gigabytes(sessionsMb)}`}</b>
+        <span>
+          {pressure === "critical" ? "Almost no memory left" : pressure === "high" ? "Memory is getting short" : `Sessions, of ${Math.round(totalMb / 1024)} GB`}
+          {asleep > 0 && ` · ${asleep} asleep`}
+        </span>
+      </div>
+      <button type="button" className="btn btn-ghost btn-sm" disabled={busy} data-tip="Puts every session to sleep that is idle and that nothing still needs" onClick={() => void act("memory", "/api/memory/free")}>
+        Free up
+      </button>
+    </div>
   );
 }
 
@@ -410,7 +436,7 @@ const CARD_NAMES: Record<CardId, string> = { sessions: "Sessions", attention: "N
 function chipOf(id: CardId, snap: Snapshot, sessions: Session[]): { value: string; tip: string; alert?: boolean } {
   switch (id) {
     case "sessions": {
-      const counts = GROUPS.map((g) => sessions.filter((s) => g.kinds.includes(s.activity.kind)).length);
+      const counts = GROUPS.map((g) => sessions.filter((s) => groupOf(s) === g.id).length);
       return { value: `${sessions.length} · ${counts[0]} working`, tip: GROUPS.map((g, i) => `${counts[i]} ${g.label}`).join(", ") };
     }
     case "attention": {
@@ -439,7 +465,11 @@ function chipOf(id: CardId, snap: Snapshot, sessions: Session[]): { value: strin
       };
     }
     case "mac":
-      return { value: snap.power.sleepDisabled ? "Awake" : "Sleeps", tip: snap.power.sleepDisabled ? "Always awake is on" : "Always awake is off" };
+      return {
+        value: snap.power.sleepDisabled ? "Awake" : "Sleeps",
+        alert: snap.memory.pressure !== "normal",
+        tip: `${snap.power.sleepDisabled ? "Always awake is on" : "Always awake is off"}${snap.memory.sessionsMb === null ? "" : `, sessions use ${gigabytes(snap.memory.sessionsMb)} of memory`}`,
+      };
   }
 }
 

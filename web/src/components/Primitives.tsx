@@ -1,23 +1,36 @@
+import { Moon } from "lucide-react";
 import { useSyncExternalStore, type ReactNode } from "react";
-import type { StatusKind } from "../../../shared/types.ts";
+import { lookOf } from "../../../shared/state.ts";
+import type { Session, StatusKind } from "../../../shared/types.ts";
+import { duration } from "../lib/format.ts";
 import { type KeyId, withKey } from "../lib/keys.ts";
 
 let now = Date.now();
 const nowListeners = new Set<() => void>();
-setInterval(() => {
+const tickNow = () => {
+  if (document.hidden) return; // nobody sees the time
   now = Date.now();
   nowListeners.forEach((l) => l());
-}, 1000);
+};
+setInterval(tickNow, 1000);
+document.addEventListener("visibilitychange", tickNow);
+
+function onNow(l: () => void): () => void {
+  nowListeners.add(l);
+  return () => nowListeners.delete(l);
+}
 
 /** The current time, shared by every component and updated once a second. */
 export function useNow(): number {
-  return useSyncExternalStore(
-    (l) => {
-      nowListeners.add(l);
-      return () => nowListeners.delete(l);
-    },
-    () => now,
-  );
+  return useSyncExternalStore(onNow, () => now);
+}
+
+/**
+ * How long something lasts by now: "12 min". Only this text is drawn again, and only when it changes; a tile that asked
+ * for the time itself would be drawn again every second, with all that is in it.
+ */
+export function Since({ at }: { at: number }) {
+  return <>{useSyncExternalStore(onNow, () => duration(now - at))}</>;
 }
 
 export function StatusOrb({ kind, size = 10 }: { kind: StatusKind; size?: number }) {
@@ -26,6 +39,13 @@ export function StatusOrb({ kind, size = 10 }: { kind: StatusKind; size?: number
       <span />
     </span>
   );
+}
+
+/** The mark of a session, the same in every list: amber while it needs you, a moon while it sleeps. */
+export function StateMark({ s, size = 10 }: { s: Session; size?: number }) {
+  const look = lookOf(s);
+  if (s.asleep && look !== "waiting") return <Moon size={size + 3} className="orb-asleep" aria-label="Asleep" />;
+  return <StatusOrb kind={look} size={size} />;
 }
 
 export function IconButton(props: {

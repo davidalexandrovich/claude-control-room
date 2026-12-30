@@ -121,9 +121,19 @@ export async function loginAgeSeconds(): Promise<number | null> {
   return out.ok ? loginAgeFrom(out.stdout) : null;
 }
 
-/** True when the command name is the Claude Code CLI binary. */
+/** True when the command name is the Claude Code CLI binary. In the background it runs as its versioned file. */
 export function isClaudeComm(comm: string): boolean {
-  return basename(comm) === "claude";
+  return basename(comm) === "claude" || /\/claude\/versions\/\d+(\.\d+)+$/.test(comm);
+}
+
+/** Whether a process with this id runs. Another user's counts too, though it can't be signalled. */
+export function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
 }
 
 export function sleep(ms: number): Promise<void> {

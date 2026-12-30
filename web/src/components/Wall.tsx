@@ -45,7 +45,7 @@ function useBox<T extends HTMLElement>(): [(el: T | null) => void, { w: number; 
 
 const FILTERS: { id: Filter; label: string }[] = [
   { id: "all", label: "All" },
-  { id: "attention", label: "Needs you" },
+  { id: "needs", label: "Needs you" },
   { id: "working", label: "Working" },
   { id: "idle", label: "Idle" },
   { id: "inactive", label: "Inactive" },
@@ -126,7 +126,7 @@ export function WallToolbar({ sessions, layout }: { sessions: Session[]; layout:
       <div className="seg" role="tablist" aria-label="Filter sessions">
         {FILTERS.map((f) => {
           const n = count(f.id);
-          const attention = f.id === "attention" && n > 0;
+          const attention = f.id === "needs" && n > 0;
           return (
             <button
               key={f.id}
@@ -237,7 +237,7 @@ function EmptyWall({ filter, total }: { filter: Filter; total: number }) {
   const text =
     total === 0
       ? { title: "No Claude Code sessions are running", body: "Start `claude` in any terminal. It appears here within a second." }
-      : filter === "attention"
+      : filter === "needs"
         ? { title: "Nothing needs you right now", body: "When a session asks for approval or a reply, it shows up here." }
         : { title: "No sessions in this view", body: "Choose “All” to see every session." };
   return (
