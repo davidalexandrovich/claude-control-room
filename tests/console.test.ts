@@ -55,6 +55,16 @@ describe("hosted sessions", () => {
       "--name", "[Cart] fix #8", "--settings", '{"deniedMcpServers":[{"serverName":"db"},{"serverName":"aws"}]}', "--resume", "abc",
     ]);
     expect(after(hosted.newSessionArgs("cr-0a1b2c3d", { cwd: "/repo", name: null, skipServers: [] }))).toEqual([]);
+    // On your phone it can start under a name, which may start with "-". A name that Claude Code makes up there starts
+    // with what is known of the session, and not with the network name of this Mac.
+    expect(after(hosted.newSessionArgs("cr-0a1b2c3d", { cwd: "/repo", name: "- fix", phone: "- fix" }))).toEqual(["--name", "- fix", "--remote-control=- fix"]);
+    const madeUp = (more: object) => {
+      const args = hosted.newSessionArgs("cr-0a1b2c3d", { cwd: "/x/repo", ...more });
+      return args[args.indexOf("-e") + 1];
+    };
+    expect([madeUp({ name: "[Cart] fix #8", worktree: "cart" }), madeUp({ worktree: "cart" }), madeUp({})]).toEqual(
+      ["[Cart] fix #8", "cart", "repo"].map((x) => `CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX=${x}`),
+    );
     // A background session is only shown: its own process runs already, with its own options.
     const shown = hosted.attachArgs("0a1b2c3d", "/repo", null);
     expect(after(shown)).toEqual(["attach", "0a1b2c3d"]);

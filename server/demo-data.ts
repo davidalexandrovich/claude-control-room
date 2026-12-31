@@ -472,6 +472,7 @@ function sessionOf(s: Seed, now: number): Session {
     hosted: false,
     remoteUrl: s.remote || s.served ? `https://claude.ai/code/session_demo${s.pid}` : null,
     remoteName: null,
+    nameHeld: false,
     terminal: null,
     agent: null,
     account: s.personal ? PERSONAL : null,

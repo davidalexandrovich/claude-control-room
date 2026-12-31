@@ -328,7 +328,7 @@ function Menu({ s, x, y }: { s: Session; x: number; y: number }) {
             label={phone.label}
             keys="remote"
             tip={phone.tip}
-            disabled={busy[`${s.pid}:remote`] || phone.does === null}
+            disabled={busy[`${s.sessionId}:remote`] || phone.does === null}
             onClick={run(() => toPhone(s))}
           />
         )}

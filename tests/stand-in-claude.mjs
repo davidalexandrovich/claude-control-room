@@ -1,9 +1,10 @@
 // Stands in for Claude Code in live.test.ts. It draws a prompt box, keeps a session file as Claude Code does, and knows
 // /rename, /remote-control, --name, --resume, and Ctrl+S, which sets the typed words aside. Anything else typed into it
 // is a message, and lands in to-claude.log. The message "ask me" makes it ask for permission; answers.log has the answer.
+// "work" keeps it busy until "stop".
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const { HOME, TMUX_PANE } = process.env;
@@ -29,6 +30,55 @@ const file = {
   tmux,
 };
 const save = () => writeFileSync(path, JSON.stringify(file));
+
+// Your phone, as Claude Code 2.1.358 treats it. The file account says who is signed in, and phone.json is what claude.ai
+// shows: a name for each session there. A conversation that another account had there is held back from then on: only the
+// name the process starts with gets there, as --remote-control=<name>, and no /rename.
+const conversation = join(HOME, ".claude", "projects", file.cwd.replace(/[^a-zA-Z0-9]/g, "-"), `${file.sessionId}.jsonl`);
+const text = (p, or) => (existsSync(p) ? readFileSync(p, "utf8") : or);
+const account = () => text(join(HOME, "account"), "one").trim();
+const shown = () => JSON.parse(text(join(HOME, "phone.json"), "{}"));
+const show = (names) => writeFileSync(join(HOME, "phone.json"), JSON.stringify(names));
+const times = () => text(conversation, "").split("\n").filter((l) => l.includes('"bridge-session"')).map((l) => JSON.parse(l));
+/** Without a message there is no conversation to write to yet. */
+const note = (...entries) => existsSync(conversation) && appendFileSync(conversation, entries.map((e) => `${JSON.stringify(e)}\n`).join(""));
+const ran = (command, args) => ({ type: "system", subtype: "local_command", content: `<command-name>${command}</command-name>\n<command-args>${args}</command-args>`, timestamp: new Date().toISOString() });
+let owner = null; // the account that has it on the phone now
+let held = false;
+
+function connect(name) {
+  const last = times().at(-1);
+  owner = account();
+  held = times().some((t) => t.noHistoryBackfill || (t.ownerAccountUuid && t.ownerAccountUuid !== owner));
+  const names = shown();
+  // The session it was there before, if that is still this account's.
+  const back = last?.bridgeSessionId && last.ownerAccountUuid === owner ? last.bridgeSessionId : null;
+  const count = Number(text(join(HOME, "phone-count"), "0")) + (back ? 0 : 1);
+  writeFileSync(join(HOME, "phone-count"), String(count));
+  const id = back ?? `cse_0${count}StandIn`;
+  if (!back) show({ ...names, [id]: name ?? (held ? `Chat on ${process.env.CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX ?? "ip-192-168-1-2"}` : file.name) });
+  file.bridgeSessionId = id.replace("cse_", "session_");
+  note({ type: "bridge-session", bridgeSessionId: id, ...(held ? { noHistoryBackfill: true } : {}), ownerAccountUuid: owner }, { type: "system", subtype: "bridge_status", content: "/remote-control is active", timestamp: new Date().toISOString() });
+}
+
+function leave() {
+  const { [file.bridgeSessionId.replace("session_", "cse_")]: _, ...rest } = shown();
+  show(rest);
+  delete file.bridgeSessionId;
+}
+
+function rename(name) {
+  file.name = name;
+  note({ type: "custom-title", customTitle: name }, { type: "agent-name", agentName: name });
+  if (file.bridgeSessionId && !held) show({ ...shown(), [file.bridgeSessionId.replace("session_", "cse_")]: name });
+}
+
+// Another account signed in: it is off the phone, and its conversation says nothing of that.
+setInterval(() => {
+  if (!file.bridgeSessionId || account() === owner) return;
+  leave();
+  save();
+}, 100);
 
 let typed = "";
 let aside = "";
@@ -57,13 +107,22 @@ function answer(c) {
 }
 
 function enter(line) {
-  if (line.startsWith("/rename ")) file.name = line.slice("/rename ".length).trim();
-  else if (line.trim() === "/remote-control") file.bridgeSessionId = "session_01StandIn";
+  if (line.startsWith("/rename ")) {
+    rename(line.slice("/rename ".length).trim());
+    note(ran("/rename", file.name));
+  } else if (line.trim() === "/remote-control off" && file.bridgeSessionId) {
+    leave();
+    note({ type: "bridge-session", bridgeSessionId: "" }, ran("/remote-control", "off"));
+  }
+  // A second one opens a menu, which takes the keys: a test then finds the command among the messages.
+  else if (line.trim() === "/remote-control" && !file.bridgeSessionId) connect(null);
   else if (line.trim()) appendFileSync(join(HOME, "to-claude.log"), `${line}\n`);
   if (line === "ask me") {
     is("busy");
     setTimeout(() => is("waiting", "permission prompt"), 600);
   }
+  if (line === "work") is("busy");
+  if (line === "stop") is("idle");
   save();
 }
 
@@ -87,5 +146,14 @@ process.on("SIGTERM", () => {
   rmSync(path, { force: true });
   process.exit(0);
 });
+if (option("--name") && existsSync(conversation)) rename(file.name);
 save();
 draw();
+// It connects a moment after it started: with the name for the phone, or by itself when it ended while it was there.
+const forPhone = args.find((a) => a.startsWith("--remote-control="))?.slice("--remote-control=".length);
+if (forPhone || times().at(-1)?.bridgeSessionId) {
+  setTimeout(() => {
+    connect(forPhone ?? null);
+    save();
+  }, 400);
+}

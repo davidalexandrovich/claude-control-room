@@ -3,6 +3,7 @@
 // The space closes the command menu, so Enter runs this command and never a suggestion still on screen. What follows
 // the command would go to Claude as a message (since Claude Code 2.1.347), so the name goes in first, with /rename.
 export const REMOTE_COMMAND = "/remote-control ";
+export const REMOTE_OFF = "/remote-control off ";
 
 /** The name your phone gets for the session: its name here on one line, or "" while it is only "New session". */
 export function remoteTitle(name: string, nameSource: string): string {

@@ -27,6 +27,7 @@ import { pace } from "./pace.ts";
 import { HOME, SUMMARIZER_CWD } from "./paths.ts";
 import { powerState } from "./power.ts";
 import { basename, isAlive, isClaudeComm, processTable, sleep, type ProcRow } from "./proc.ts";
+import { nameOnPhone } from "./phone-names.ts";
 import { madeUpName, phoneName, remoteUrl } from "./remote.ts";
 import { oneProcessEach, readJobs, readSessionFiles, type SessionFile } from "./session-files.ts";
 import { findStoryId, shortcutReady, story as storyFor } from "./shortcut.ts";
@@ -506,7 +507,8 @@ export class Monitor {
       tmux: f.tmux,
       hosted: this.hosted.some((p) => p.name === hostedName(f.tmux)),
       remoteUrl: served?.url ?? remoteUrl(f.bridgeSessionId),
-      remoteName: f.bridgeSessionId && !f.broken && !served ? phoneName(f.name, name, nameSource) : null,
+      remoteName: f.bridgeSessionId && !f.broken && !served ? phoneName(nameOnPhone(f.bridgeSessionId, f.name, t?.phone ?? null, Date.now() - f.startedAt), name, nameSource) : null,
+      nameHeld: !served && t?.phone?.held === true,
       terminal: null,
       agent: null,
       account: f.account,
@@ -606,6 +608,7 @@ export class Monitor {
       hosted: true,
       remoteUrl: null,
       remoteName: null,
+      nameHeld: false,
       terminal: { command, screen },
       agent: null,
       account: null,

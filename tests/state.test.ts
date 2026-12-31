@@ -6,7 +6,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { alertsFor } from "../shared/alerts.ts";
 import { gigabytes } from "../shared/format.ts";
 import { openTarget } from "../shared/ides.ts";
-import { phoneButton } from "../shared/phone.ts";
+import { phoneButton, restartRefusal } from "../shared/phone.ts";
 import { groupOf, lookOf, needsYou, sleepRefusal } from "../shared/state.ts";
 import type { Activity, Session, Snapshot } from "../shared/types.ts";
 import type { StatusFile } from "../server/activity.ts";
@@ -251,6 +251,58 @@ function session(more: Partial<Session> = {}, doing: Partial<Activity> = {}): Se
   return { ...s, ide: null, vscodeLinked: false, tmux: "cr-0a1b2c3d:@0.%0", hosted: true, claims: [], folder: null, coordinates: null, ...more, activity: { ...s.activity, ...doing } };
 }
 
+describe("the name on your phone", () => {
+  const title = (name: string) => [{ type: "custom-title", customTitle: name }, { type: "agent-name", agentName: name }];
+  const phone = (id: string, held = true) => ({ type: "bridge-session", bridgeSessionId: id, lastSequenceNum: 0, ...(held ? { noHistoryBackfill: true } : {}) });
+  const connected = { type: "system", subtype: "bridge_status", content: "/remote-control is active" };
+  const typed = (name: string) => ({ type: "system", subtype: "local_command", content: `<command-name>/rename</command-name>\n<command-args>${name}</command-args>` });
+  const said = { type: "assistant", message: { model: "claude-opus-5-5", content: [{ type: "text", text: "Done." }] } };
+  const noted = (...entries: object[]) => {
+    const s = transcript.emptyState("/x.jsonl");
+    transcript.applyLines(s, entries.map((e) => JSON.stringify(e)));
+    return s.phone;
+  };
+
+  it("reads whether Claude Code holds it back, which never ends", () => {
+    expect(noted(...title("Cart"), said)).toBeNull();
+    expect(noted(phone("cse_1", false))).toMatchObject({ id: "session_1", held: false });
+    expect(noted(phone("cse_1", false), phone("cse_2"))).toMatchObject({ id: "session_2", held: true });
+    expect(noted(phone("cse_2"), phone("", false))).toMatchObject({ id: null, held: true });
+    expect(noted(phone("cse_2"), phone("", false), phone("cse_3", false))).toMatchObject({ id: "session_3", held: true });
+  });
+
+  it("tells a name you gave on your phone from a /rename typed here, and from the name it was started with", () => {
+    const there = [...title("Cart"), phone("cse_1"), connected];
+    expect(noted(...there, ...title("Phone"), said)).toMatchObject({ name: "Phone", next: null });
+    expect(noted(...there, ...title("Phone"))).toMatchObject({ name: null, next: "Phone" });
+    expect(noted(...there, ...title("Typed"), typed("Typed"), said)).toMatchObject({ name: null, next: null });
+    expect(noted(...there, ...title("Typed"), said, typed("Typed"))).toMatchObject({ name: null }); // renamed while it worked
+    expect(noted(...there, ...title("Started"), phone("cse_1"), connected, said)).toMatchObject({ name: null, next: null });
+    expect(noted(...there, ...title("Phone"), ...title("Started"), phone("cse_1"), connected)).toMatchObject({ name: "Phone", next: null });
+    // Claude Code writes the title again with every turn. That is no new one.
+    expect(noted(...there, ...title("Cart"), said)).toMatchObject({ name: null, next: null });
+    // On claude.ai it is another session now, with a name of its own.
+    expect(noted(...there, ...title("Phone"), said, phone("cse_2"))).toMatchObject({ id: "session_2", name: null });
+    // Off the phone, a new title is only a new title.
+    expect(noted(...there, phone(""), ...title("Later"), said)).toMatchObject({ name: null, next: null });
+  });
+
+  it("shows what your phone shows", async () => {
+    const { MADE_UP, nameOnPhone, notePhoneName } = await import("../server/phone-names.ts");
+    const note = { id: "session_1", held: true, name: null, next: null };
+    expect(nameOnPhone("session_1", "Cart", null, HOUR)).toBe("Cart");
+    expect(nameOnPhone("session_1", "Cart", { ...note, held: false }, HOUR)).toBe("Cart");
+    expect(nameOnPhone("session_1", "Cart", note, HOUR)).toBe(MADE_UP);
+    await notePhoneName("session_1", "Sent");
+    expect(nameOnPhone("session_1", "Cart", note, HOUR)).toBe("Sent");
+    expect(nameOnPhone("session_2", "Cart", note, HOUR)).toBe(MADE_UP);
+    // Right after a start, a new title is the one it was started with.
+    expect([2_000, HOUR].map((runsMs) => nameOnPhone("session_1", "Cart", { ...note, next: "Phone" }, runsMs))).toEqual(["Sent", "Phone"]);
+    expect(nameOnPhone("session_1", "Cart", { ...note, name: "Phone" }, 2_000)).toBe("Phone");
+    expect(nameOnPhone("session_1", "Cart", note, HOUR)).toBe("Phone"); // kept
+  });
+});
+
 describe("the phone button", () => {
   const url = "https://claude.ai/code/session_1";
 
@@ -268,6 +320,23 @@ describe("the phone button", () => {
     // It is there already: only its name has to wait.
     expect(phoneButton(session({ remoteUrl: url, remoteName: "x" }, { kind: "question" })).does).toBe("open");
     expect(phoneButton(session({ remoteUrl: url, remoteName: "x", tmux: null, hosted: false })).does).toBe("open");
+  });
+
+  it("starts a session again for a name that Claude Code holds back, but never cuts off its work", () => {
+    const held = { nameHeld: true, remoteUrl: url, remoteName: "Chat on …" };
+    expect(phoneButton(session({ ...held, name: "Checkout" }))).toMatchObject({ does: "send", tip: "On your phone as “Chat on …”. Click to name it “Checkout” there too. It starts again for that" });
+    expect(phoneButton(session({ nameHeld: true })).tip).toBe("Remote control: continue this session on your phone. It starts again to get its name there");
+    // Its name has to wait. It works on your phone all the same.
+    expect(phoneButton(session(held, { kind: "working" }))).toMatchObject({ on: true, does: "open" });
+    expect(phoneButton(session({ nameHeld: true }, { kind: "working" })).does).toBe("send");
+    expect(phoneButton(session({ ...held, hosted: false })).does).toBe("open");
+    expect([
+      restartRefusal(session()),
+      restartRefusal(session({ asleep: true, hosted: false })),
+      restartRefusal(session({}, { kind: "background" })),
+      restartRefusal(session({ hosted: false })),
+      restartRefusal(session({ jobId: "0a1b2c3d" })),
+    ]).toEqual([null, null, "Click again when it is idle.", expect.stringMatching(/^Move it here first/), expect.stringMatching(/in the Claude app/)]);
   });
 
   it("wakes a session that sleeps", () => {

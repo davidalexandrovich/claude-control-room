@@ -152,6 +152,7 @@ export interface Session {
   hosted: boolean; // runs in Control Room's own tmux, so its console works here
   remoteUrl: string | null; // claude.ai link while Remote Control is on
   remoteName: string | null; // the name your phone shows it under, when that is not its name here
+  nameHeld: boolean; // another Claude account had it on your phone before: its name gets there only when it starts again
   terminal: TerminalInfo | null; // set for a terminal: then pid is its shell's, and sessionId its tmux name
   agent: { id: string; label: string } | null; // set for another coding agent, such as Codex: a terminal that runs it
   account: AccountRef | null; // the other Claude account it runs on; null for the usual one
