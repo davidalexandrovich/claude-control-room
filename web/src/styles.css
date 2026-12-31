@@ -3107,6 +3107,7 @@ html.is-menubar body::before {
   top: auto;
   z-index: 200;
   min-width: 250px;
+  overflow-y: auto; /* a list longer than the window scrolls, instead of running off its edge */
 }
 .tune-menu .menu-note {
   max-width: 280px;
