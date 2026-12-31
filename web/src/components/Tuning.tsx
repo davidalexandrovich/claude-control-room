@@ -24,7 +24,8 @@ export function blocked(s: Session, what: What): string | null {
   return null;
 }
 
-/** A menu in its own layer, so no card edge cuts it off. It opens upward when there is no room below. */
+/** A menu in its own layer, so no card edge cuts it off. It opens upward only when it does not fit below and there is
+ * more room above; a menu too long for either side scrolls. */
 export function Popover({ anchor, onClose, children }: { anchor: HTMLElement; onClose: () => void; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   const [style, setStyle] = useState<CSSProperties>({ visibility: "hidden" });
@@ -33,8 +34,10 @@ export function Popover({ anchor, onClose, children }: { anchor: HTMLElement; on
     const h = box.current?.offsetHeight ?? 0;
     const w = box.current?.offsetWidth ?? 0;
     const left = Math.max(8, Math.min(r.left - 8, window.innerWidth - w - 8));
-    const below = window.innerHeight - r.bottom > h + 12;
-    setStyle(below ? { left, top: r.bottom + 6 } : { left, bottom: window.innerHeight - r.top + 6 });
+    const roomBelow = window.innerHeight - r.bottom - 14;
+    const roomAbove = r.top - 14;
+    const below = h <= roomBelow || roomBelow >= roomAbove;
+    setStyle(below ? { left, top: r.bottom + 6, maxHeight: roomBelow } : { left, bottom: window.innerHeight - r.top + 6, maxHeight: roomAbove });
   }, [anchor]);
   useEffect(() => {
     const away = (e: MouseEvent) => {
