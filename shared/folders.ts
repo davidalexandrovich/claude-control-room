@@ -11,6 +11,16 @@ export function byFolder(folders: string[]): (a: Session, b: Session) => number 
   return (a, b) => rank(a) - rank(b) || lead(a) - lead(b) || b.sortKey - a.sortKey || b.startedAt - a.startedAt;
 }
 
+/** Why the session can't become the coordinator of its folder, or null when it can. */
+export function leadRefusal(s: Session, sessions: Session[]): string | null {
+  if (s.terminal || s.served) return "Only a Claude Code session of your own can be the coordinator.";
+  if (s.coordinates) return `It coordinates “${s.coordinates}” already.`;
+  if (!s.folder) return "Put it in a folder first.";
+  const lead = sessions.find((x) => x.coordinates === s.folder);
+  if (lead) return `“${lead.name}” is the coordinator of “${s.folder}” already.`;
+  return s.asleep ? "It sleeps. Wake it first." : null;
+}
+
 /** The folders with `name` moved to just before `before`, or to the end when `before` is null. */
 export function movedFolder(names: string[], name: string, before: string | null): string[] {
   if (!names.includes(name) || before === name) return names;

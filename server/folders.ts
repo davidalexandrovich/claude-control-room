@@ -17,6 +17,7 @@ export interface Coordinator {
   sessionId: string;
   cwd: string;
   account: string | null; // the config folder of another account; null for the usual one
+  promoted?: boolean; // it had work of its own before it got the role, and keeps that
 }
 
 interface Stored {
@@ -38,7 +39,8 @@ function load(): Stored {
     for (const [name, c] of Object.entries(raw.coordinators ?? {})) {
       const r = c as Partial<Coordinator> | null;
       if (stored.names.includes(name) && typeof r?.sessionId === "string" && typeof r.cwd === "string") {
-        stored.coordinators.set(name, { sessionId: r.sessionId, cwd: r.cwd, account: typeof r.account === "string" ? r.account : null });
+        const account = typeof r.account === "string" ? r.account : null;
+        stored.coordinators.set(name, { sessionId: r.sessionId, cwd: r.cwd, account, ...(r.promoted === true ? { promoted: true } : {}) });
       }
     }
   } catch {

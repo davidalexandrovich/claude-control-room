@@ -3,6 +3,8 @@
 // Code's own SendMessage, by the names ListAgents shows; Control Room only starts them and tells each who the other is.
 import { chmod, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { coordinatorOf, coordinates } from "./folders.ts";
+import type { StartOptions } from "./hosted.ts";
 import { APP_DIR, BRIDGE_FILE } from "./paths.ts";
 
 /** The script a coordinator starts threads with: the thread as JSON on stdin, Control Room's answer as JSON on stdout. */
@@ -31,16 +33,45 @@ export function coordinatorTools(script = THREAD_SCRIPT): string[] {
   return [`Bash(${script}:*)`];
 }
 
+/** What a coordinator of the folder starts with. `promoted`: it had work of its own before it got the role. */
+export function leadOptions(folder: string, promoted = false): Pick<StartOptions, "appendSystemPrompt" | "allowedTools"> {
+  return { appendSystemPrompt: coordinatorPrompt(folder, THREAD_SCRIPT, promoted), allowedTools: coordinatorTools() };
+}
+
+/** The same for a session that continues: nothing, unless it is a coordinator. */
+export function roleOf(sessionId: string): Pick<StartOptions, "appendSystemPrompt" | "allowedTools"> {
+  const folder = coordinates(sessionId);
+  return folder ? leadOptions(folder, coordinatorOf(folder)?.promoted) : {};
+}
+
+const thread = (folder: string, prompt: string) => JSON.stringify({ thread: folder, cwd: "/absolute/path/to/the/repo", prompt, worktree: "short-task-name" });
+
+/**
+ * Pure: the message that tells a session it is the coordinator from now on, since a system prompt is only read at the
+ * start. One line, as you would type it: Claude Code takes several lines, or a long one, for text you pasted.
+ */
+export function promotion(folder: string, script = THREAD_SCRIPT): string {
+  return [
+    `I made you the coordinator of my Control Room folder "${folder}".`,
+    "Your own work and what we agreed stay as they are, and there is nothing to do right now.",
+    `New: for a task of its own, you can start a session in the folder. Give ${script} this JSON on stdin: ${thread(folder, "the whole task")}`,
+    `In the answer, "shortName" is its name for SendMessage. It tells you when it is done or stuck.`,
+  ].join(" ");
+}
+
+const COORDINATES = "You don't do the project's work yourself. You split it into tasks, start a thread for each task, follow the threads, and keep the user up to date.";
+const PROMOTED =
+  "The user gave you this role while you had work of your own. That work, and what the user told you before, stay as they are. For a task that fits a session of its own, start a thread, and follow it. Sessions that are in the folder but are no threads of yours keep their own work. You reach them with SendMessage too.";
+
 /** Pure: what a coordinator is told on top of Claude Code's own system prompt. Static, so it never goes stale. */
-export function coordinatorPrompt(folder: string, script = THREAD_SCRIPT): string {
-  const body = JSON.stringify({ thread: folder, cwd: "/absolute/path/to/the/repo", prompt: "The task, complete and on its own.", worktree: "short-task-name" });
+export function coordinatorPrompt(folder: string, script = THREAD_SCRIPT, promoted = false): string {
   return [
     `You are the coordinator of the project "${folder}" in Control Room, an app that shows every Claude Code session on the user's Mac.`,
-    "You don't do the project's work yourself. You split it into tasks, start a thread for each task, follow the threads, and keep the user up to date. A thread is a Claude Code session of its own, in the same Control Room folder.",
+    `${promoted ? PROMOTED : COORDINATES} A thread is a Claude Code session of its own, in the same Control Room folder.`,
     "",
     "To start a thread, run this command, with the JSON on one line:",
     `${script} <<'JSON'`,
-    body,
+    thread(folder, "The task, complete and on its own."),
     "JSON",
     `- thread: always "${folder}".`,
     "- cwd: an absolute path to a folder that exists.",

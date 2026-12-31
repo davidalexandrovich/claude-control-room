@@ -183,10 +183,52 @@ describe.skipIf(!TMUX)("a session from start to sleep and back", () => {
     expect(read("to-claude.log")).toEqual(["ask me", "ask me"]);
   });
 
+  it("becomes the coordinator of its folder while it runs, and stays that through its sleep", async () => {
+    const lead = (on = true) => actions.coordinate(monitor, pid, on);
+    expect(await lead()).toEqual({ ok: false, message: "Put it in a folder first." });
+    await actions.folderSession(monitor, pid, "Cart work");
+    await type("half a mess");
+    expect(await lead()).toEqual({ ok: true, message: "“Cart” coordinates “Cart work” now." });
+    const { THREAD_SCRIPT, promotion } = await import("../server/projects.ts");
+    expect(read("to-claude.log").slice(2)).toEqual([promotion("Cart work")]); // once, and all of it
+    expect((await box()).typed).toBe("half a mess");
+    expect(existsSync(THREAD_SCRIPT)).toBe(true);
+    expect([(await now()).coordinates, monitor.snapshot!.coordinated]).toEqual(["Cart work", ["Cart work"]]);
+    expect(await lead()).toEqual({ ok: false, message: "It coordinates “Cart work” already." });
+
+    // Asleep, it can't be told anything. Awake again, it still knows its role.
+    await type(CLEAR);
+    await sleeping.sleepSession(monitor, pid);
+    pid = (await now()).pid;
+    expect((await now()).coordinates).toBe("Cart work");
+    pid = (await sleeping.wakeSession(monitor, pid)).pid!;
+    const args = JSON.parse(read("started.log").at(-1)!) as string[];
+    expect(args[args.indexOf("--append-system-prompt") + 1]).toMatch(/^You are the coordinator of the project "Cart work"[\s\S]*That work, and what the user told you before, stay as they are/);
+    expect(args[args.indexOf("--allowed-tools") + 1]).toBe(`Bash(${THREAD_SCRIPT}:*)`);
+  });
+
+  it("starts sessions in its folder, which report to it, until it is the coordinator no longer", async () => {
+    const thread = await actions.newSession(monitor, { thread: "Cart work", cwd: work, prompt: "Test the cart" });
+    expect(thread).toMatchObject({ ok: true, message: "Started" });
+    const args = JSON.parse(read("started.log").at(-1)!) as string[];
+    expect(args[args.indexOf("--append-system-prompt") + 1]).toContain('SendMessage (to: "Cart")');
+    const second = monitor.snapshot!.sessions.find((s) => s.pid === thread.pid)!;
+    expect([second.folder, second.coordinates]).toEqual(["Cart work", null]);
+    expect(await actions.coordinate(monitor, second.pid, true)).toEqual({ ok: false, message: "“Cart” is the coordinator of “Cart work” already." });
+
+    expect(await actions.coordinate(monitor, pid, false)).toEqual({ ok: true, message: "“Cart” is not the coordinator of “Cart work” any more." });
+    expect([(await now()).coordinates, (await now()).folder, monitor.snapshot!.coordinated]).toEqual([null, "Cart work", []]);
+    expect((await actions.newSession(monitor, { thread: "Cart work", cwd: work, prompt: "More" })).message).toBe("“Cart work” has no coordinator running.");
+    expect(await actions.coordinate(monitor, pid, false)).toEqual({ ok: false, message: "It is not a coordinator." });
+    expect((await actions.closeSession(monitor, second.pid, { close: true, deleteWorktree: false, force: false })).ok).toBe(true);
+    expect(read("to-claude.log")).toHaveLength(3);
+  });
+
   it("closes asleep too, and its tile goes", async () => {
     await sleeping.sleepSession(monitor, pid);
     const s = await now();
     expect(s.asleep).toBe(true);
+    expect(await actions.coordinate(monitor, s.pid, true)).toEqual({ ok: false, message: "It sleeps. Wake it first." });
     expect((await actions.closeSession(monitor, s.pid, { close: true, deleteWorktree: false, force: false })).ok).toBe(true);
     expect(await now()).toBeUndefined();
     expect(readFileSync(join(home, ".claude-control-room", "asleep.json"), "utf8").trim()).toBe("{}");

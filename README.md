@@ -126,6 +126,10 @@ Each session messages the coordinator when it finishes, gets stuck or needs a de
 Its tile shows **Coordinator** and comes first in its folder.
 When it has stopped, **Restart coordinator** in the folder's menu continues the same conversation.
 
+**You can also give the job to a session you have.** Right-click a session in the folder, and click **Make it the coordinator**.
+It keeps its own work, and it can start sessions in the folder too. Control Room types one message in its console that says how.
+**No longer the coordinator** in the same menu takes the job away again. The sessions of the folder stay.
+
 ### Projects on claude.ai
 
 A [project on claude.ai](https://code.claude.com/docs/en/claude-projects) is one conversation where Claude plans the work and gives each task to a thread.

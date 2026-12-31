@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { claudeCommand, isEffort, isMode, isModel, modeName, modelAlias, MODELS } from "../shared/claude.ts";
+import { leadRefusal } from "../shared/folders.ts";
 import { openTarget } from "../shared/ides.ts";
 import type { AccountRef, ActionResult, ClosePlan, CloseRequest, Session, WorktreeReport } from "../shared/types.ts";
 import { accountByDir, homeDir } from "./homes.ts";
@@ -20,7 +21,7 @@ import { findTranscript, noteMode, replyKey } from "./monitor.ts";
 import { readSessionFiles, type SessionFile } from "./session-files.ts";
 import { continueHere, endProcesses, forgetAsleep, hostedFile, jobKey, type Started, stopProcess, takeClaimsAlong, wakeSession } from "./sleeping.ts";
 import { addFolder, cleanFolder, coordinatorOf, folderNames, placeFolder, removeFolder, renameFolder, setCoordinator, setFolder, shiftFolder } from "./folders.ts";
-import { coordinatorPrompt, coordinatorTools, threadPrompt, writeThreadScript } from "./projects.ts";
+import { leadOptions, promotion, threadPrompt, writeThreadScript } from "./projects.ts";
 import { cleanName, saveName } from "./names.ts";
 import { launch, run, sleep } from "./proc.ts";
 import { isNamed, REMOTE_COMMAND, remoteRefusal, remoteTitle, renameCommand } from "./remote.ts";
@@ -149,16 +150,19 @@ async function atItsPrompt(s: Session): Promise<boolean> {
 
 const MOVE_HINT = "Move it here first (Move here, in its details).";
 
-/** Why the session's model, effort or mode can't change from here right now, or null when it can. */
-async function tuneRefusal(s: Session, what: "model" | "effort" | "mode"): Promise<string | null> {
+/** Why Control Room can't type in the session's terminal, or null when it can. */
+function outOfReach(s: Session): string | null {
   if (s.asleep) return "It sleeps. Wake it first.";
   if (s.jobId && !s.tmux) return "It runs in the background. Open its console first.";
-  if (what === "mode" ? !s.tmux : !s.tmux && !s.vscodeLinked) {
-    // The mode moves one Shift+Tab at a time, so Control Room has to see the screen to know where it is.
-    return what === "mode" && s.vscodeLinked
-      ? `Press Shift+Tab in its terminal to change the mode, or ${MOVE_HINT.toLowerCase()}`
-      : `Control Room can't type in this terminal. ${MOVE_HINT}`;
-  }
+  return s.tmux || s.vscodeLinked ? null : `Control Room can't type in this terminal. ${MOVE_HINT}`;
+}
+
+/** Why the session's model, effort or mode can't change from here right now, or null when it can. */
+async function tuneRefusal(s: Session, what: "model" | "effort" | "mode"): Promise<string | null> {
+  const far = outOfReach(s);
+  if (far) return far;
+  // The mode moves one Shift+Tab at a time, so Control Room has to see the screen to know where it is.
+  if (what === "mode" && !s.tmux) return `Press Shift+Tab in its terminal to change the mode, or ${MOVE_HINT.toLowerCase()}`;
   const now = await freshFile(s.pid);
   if (!now) return "That session is gone.";
   // An open prompt takes every key: Shift+Tab there approves edits for the rest of the session.
@@ -305,6 +309,33 @@ export async function folderSession(monitor: Monitor, pid: number, raw: unknown)
   }
   await monitor.fresh();
   return { ok: true, message: folder ? `Moved to “${folder}”` : `Taken out of “${s.folder}”` };
+}
+
+/**
+ * Makes a session that runs already the coordinator of its folder, or takes that role away. One that starts as a
+ * coordinator is told so in its system prompt. This one is told in a message, and in its system prompt from its next start.
+ */
+export async function coordinate(monitor: Monitor, pid: number, on: boolean): Promise<ActionResult> {
+  const s = find(monitor, pid);
+  if (!s) return { ok: false, message: "That session is gone." };
+  if (!on) {
+    const folder = s.coordinates;
+    if (!folder) return { ok: false, message: "It is not a coordinator." };
+    await setCoordinator(folder, null);
+    await monitor.fresh();
+    return { ok: true, message: `“${s.name}” is not the coordinator of “${folder}” any more.` };
+  }
+  const refused = leadRefusal(s, monitor.snapshot?.sessions ?? []) ?? outOfReach(s);
+  if (refused) return { ok: false, message: refused };
+  const f = await freshFile(pid);
+  if (!f) return { ok: false, message: "That session is gone." };
+  const folder = s.folder!;
+  await writeThreadScript();
+  const told = await typeCommand(s, promotion(folder));
+  if (!told.ok) return told;
+  await setCoordinator(folder, { sessionId: s.sessionId, cwd: f.cwd, account: f.account?.dir ?? null, promoted: true });
+  await monitor.fresh();
+  return { ok: true, message: `“${s.name}” coordinates “${folder}” now.` };
 }
 
 /** Makes an empty folder, to drag sessions into. */
@@ -516,13 +547,14 @@ async function newCoordinator(monitor: Monitor, raw: unknown, o: StartOptions, r
   const live = liveCoordinator(monitor, folder);
   if (live) return { ok: false, message: `“${folder}” has a coordinator already.`, pid: live.pid };
   await writeThreadScript();
+  const was = restart ? coordinatorOf(folder) : null;
+  const promoted = was?.promoted ? { promoted: true } : {};
   const adopt = async (f: SessionFile) => {
     await setFolder(f.sessionId, folder);
-    await setCoordinator(folder, { sessionId: f.sessionId, cwd: f.cwd, account: f.account?.dir ?? null });
+    await setCoordinator(folder, { sessionId: f.sessionId, cwd: f.cwd, account: f.account?.dir ?? null, ...promoted });
   };
-  const lead = { appendSystemPrompt: coordinatorPrompt(folder), allowedTools: coordinatorTools() };
+  const lead = leadOptions(folder, was?.promoted);
   if (!restart) return launchClaude(monitor, { ...o, ...lead }, adopt);
-  const was = coordinatorOf(folder);
   if (!was) return { ok: false, message: `“${folder}” has no coordinator to restart.` };
   const account = was.account ? accountByDir(was.account) : null;
   if (was.account && !account) return { ok: false, message: "Its account is not in Settings any more." };

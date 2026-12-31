@@ -199,7 +199,10 @@ function Menu({ name, x, y, folders }: { name: string; x: number; y: number; fol
             ? item(<RotateCcw size={14} />, "Restart coordinator", run(() => restartCoordinator(name)))
             : item(<Network size={14} />, "Start coordinator…", run(startNew))}
         {stopped && item(<Network size={14} />, "New coordinator…", run(startNew))}
-        <div className="ctx-note folder-menu-note">A coordinator runs the folder as a project: it starts a session for each task and follows them.</div>
+        <div className="ctx-note folder-menu-note">
+          A coordinator runs the folder as a project: it starts a session for each task and follows them.
+          {!lead && " To give the job to a session in the folder, right-click that session."}
+        </div>
         {item(<Globe size={14} />, "Connect a claude.ai project…", run(() => setState({ panel: "projects", projectsFor: name })))}
         <div className="ctx-note folder-menu-note">Its threads run on this Mac, and go in this folder.</div>
       </div>

@@ -4459,7 +4459,7 @@ body.is-resizing .drawer {
   background: var(--line);
 }
 .folder-menu {
-  width: 230px;
+  width: 280px;
 }
 .folder-menu-note {
   padding-left: 37px;

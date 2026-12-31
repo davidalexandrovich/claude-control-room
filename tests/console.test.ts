@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { openTarget, targetPlace } from "../shared/ides.ts";
 import type { Session } from "../shared/types.ts";
 
@@ -269,7 +269,8 @@ describe.skipIf(!TMUX)("console on a real tmux", () => {
     expect((await hosted.screenLines(r.name!, 3)).at(-2)).toBe("hi-42");
 
     expect(await consoles.stopConsole(r.name!)).toBe(true);
-    expect((await hosted.hostedPanes())!.some((p) => p.name === r.name)).toBe(false);
+    // It was the last one, so the tmux server ends now, and can't say anything until it is gone.
+    await vi.waitFor(async () => expect((await hosted.hostedPanes())?.some((p) => p.name === r.name)).toBe(false));
   });
 
   it("gives a terminal your own keys and editor, not those the tmux server started with", async () => {

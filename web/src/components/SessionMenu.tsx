@@ -12,6 +12,7 @@ import {
   MailCheck,
   MonitorDown,
   Moon,
+  Network,
   PanelRight,
   Pencil,
   PictureInPicture2,
@@ -23,6 +24,7 @@ import {
 import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { type Choice, EFFORTS, MODELS, MODES, modelAlias } from "../../../shared/claude.ts";
+import { leadRefusal } from "../../../shared/folders.ts";
 import { phoneButton } from "../../../shared/phone.ts";
 import { sleepRefusal } from "../../../shared/state.ts";
 import type { Session } from "../../../shared/types.ts";
@@ -41,7 +43,7 @@ import {
   showInFinder,
   toPhone,
 } from "../lib/sessionActions.ts";
-import { act, closeName, openInIde, openSession, opensHere, setState, showConsole, useIdeName, useOpenPlace, useStore } from "../store.ts";
+import { act, closeName, openInIde, openSession, opensHere, setCoordinator, setState, showConsole, useIdeName, useOpenPlace, useStore } from "../store.ts";
 import { FolderPicker } from "./Folders.tsx";
 import { NameEditor, openUrl } from "./Monitor.tsx";
 import { StateMark } from "./Primitives.tsx";
@@ -199,6 +201,7 @@ function Menu({ s, x, y }: { s: Session; x: number; y: number }) {
   const idle = a.kind === "idle" || a.kind === "inactive";
   const phone = phoneButton(s);
   const cantSleep = sleepRefusal(s);
+  const cantLead = leadRefusal(s, order ?? []);
   // To the front or the end of its folder: the list keeps each folder together.
   const mine = order?.filter((x) => x.folder === s.folder);
   const first = mine?.[0];
@@ -295,6 +298,27 @@ function Menu({ s, x, y }: { s: Session; x: number; y: number }) {
 
       <div className="ctx-group">
         <FolderPicker s={s} adding={addingFolder} setAdding={setAddingFolder} done={close} />
+        {s.coordinates ? (
+          <Item
+            icon={<Network size={14} />}
+            label="No longer the coordinator"
+            tip={`It goes on as a normal session. The sessions in “${s.coordinates}” stay.`}
+            disabled={busy[`${s.pid}:coordinate`]}
+            onClick={run(() => setCoordinator(s, false))}
+          />
+        ) : (
+          s.folder &&
+          !s.terminal &&
+          !s.served && (
+            <Item
+              icon={<Network size={14} />}
+              label="Make it the coordinator"
+              tip={cantLead ?? `It can start sessions in “${s.folder}” and follow them, next to its own work. A message in its console tells it how.`}
+              disabled={!!cantLead || busy[`${s.pid}:coordinate`]}
+              onClick={run(() => setCoordinator(s, true))}
+            />
+          )
+        )}
       </div>
 
       <div className="ctx-group">

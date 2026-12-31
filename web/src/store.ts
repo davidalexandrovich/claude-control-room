@@ -239,6 +239,11 @@ export function setFolder(s: Session, folder: string | null): Promise<ActionResu
   return act(`${s.pid}:folder`, `/api/sessions/${s.pid}/folder`, { folder });
 }
 
+/** Makes the session the coordinator of its folder, or takes that role away. */
+export function setCoordinator(s: Session, on: boolean): Promise<ActionResult> {
+  return act(`${s.pid}:coordinate`, `/api/sessions/${s.pid}/coordinate`, { on });
+}
+
 /** The tmux session behind a session that runs here, from Claude Code's "name:@window.%pane". */
 export function consoleName(s: Session): string | null {
   return s.hosted ? hostedName(s.tmux) : null;
