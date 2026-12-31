@@ -34,7 +34,7 @@ interface Seed {
   remote?: boolean; // on Remote Control, so it is in the Claude app too
   personal?: boolean; // on the second Claude account
   folder?: string; // one of DEMO_FOLDERS
-  coordinates?: string; // the folder it runs as a project's coordinator
+  coordinates?: string; // the folder it is the coordinator of
   asks?: string; // what its last reply needs from you, as haiku reads it
   wakesIn?: number; // minutes until a timer it set wakes it up
   asleep?: boolean; // put to sleep, to free its memory
@@ -356,7 +356,7 @@ const SEEDS: Seed[] = [
     started: 45,
     status: "done",
     since: 2,
-    headline: "Runs the Bugs folder: one session per bug, each on its own branch.",
+    headline: "Runs the Bugs project: one session per bug, each on its own branch.",
     now: "Two threads run. It looks at both of them again in a while.",
     wakesIn: 20,
     chat: [

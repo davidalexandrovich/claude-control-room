@@ -8,6 +8,7 @@ import { withKey } from "../lib/keys.ts";
 import { popoutSession } from "../lib/native.ts";
 import { putToSleep } from "../lib/sessionActions.ts";
 import { act, api, closeName, consoleName, getState, openInIde, openSession, opensHere, setState, showConsole, useIdeName, useOpenPlace, useStore } from "../store.ts";
+import { ProjectLabel } from "./Folders.tsx";
 import { AccountChip, AskCard, NameEditor, openUrl, PrChip, RemoteButton, RenameButton, ServedChip } from "./Monitor.tsx";
 import { Since, StateMark, useNow } from "./Primitives.tsx";
 import { TuneChips } from "./Tuning.tsx";
@@ -233,6 +234,7 @@ export function SessionDetail({ s, variant }: { s: Session; variant: "drawer" | 
         </span>
         <ServedChip s={s} />
         <AccountChip s={s} />
+        <ProjectLabel s={s} look="chip" />
         {variant === "drawer" && (
           <button type="button" className="icon-btn detail-close" aria-label="Close details" data-tip={withKey("Close details", "back")} data-tip-side="bottom" onClick={() => setState({ drawer: null })}>
             <X size={16} />

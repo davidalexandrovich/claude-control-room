@@ -21,7 +21,7 @@ export interface State {
   selected: number | null; // pid with keyboard focus
   drawer: number | null; // pid shown in the detail drawer
   closing: number | null; // pid in the close dialog
-  marked: number[]; // pids ticked in their number box, to close together
+  marked: number[]; // pids ticked in their number box, to close together or put in a project
   closingMarked: boolean; // the dialog that closes the marked sessions
   panel: Panel;
   filter: Filter;
@@ -39,12 +39,14 @@ export interface State {
   menu: { pid: number; x: number; y: number } | null; // a session's right-click menu, where it opened
   renaming: number | null; // pid whose name is being edited, in its details when they show, else on its tile
   draft: SavedPrompt | null; // the saved prompt New session opens with, as ▶ in the top bar's Prompts leaves it
-  folded: string[]; // the folders shut in the side list
-  folderMenu: { name: string; x: number; y: number } | null; // a folder's right-click menu, where it opened
-  newFolderAt: { x: number; y: number } | null; // the side list's right-click menu, which makes a folder, where it opened
-  renamingFolder: string | null; // the folder whose name is being edited, in its header
-  coordinatorFor: string | null; // the folder New session starts a coordinator for, while it does
-  projectsFor: string | null; // the folder the Projects panel was opened from, while it shows
+  // Your projects, which the code calls folders.
+  folded: string[]; // the ones shut in the side list
+  folderMenu: { name: string; x: number; y: number } | null; // a project's right-click menu, where it opened
+  folderPick: { pids: number[]; from: Element; x: number; y: number } | null; // the menu that picks a project for these sessions, where it opened, and what you clicked for it
+  newFolderAt: { x: number; y: number } | null; // the side list's right-click menu, which makes a project, where it opened
+  newIn: string | null; // the project New session starts in, as that project's menu leaves it
+  coordinatorFor: string | null; // the project New session starts a coordinator for, while it does
+  projectsFor: string | null; // the project whose menu opened the panel for claude.ai projects, while it shows
   newsSeen: string; // the date of the AI news last opened, so the button shows a dot for a newer day's
 }
 
@@ -96,8 +98,9 @@ let state: State = {
   accountFilter: stored("cr.accountFilter", ""),
   folded: stored<string[]>("cr.folded", []),
   folderMenu: null,
+  folderPick: null,
   newFolderAt: null,
-  renamingFolder: null,
+  newIn: null,
   coordinatorFor: null,
   projectsFor: null,
   newsSeen: stored("cr.newsSeen", ""),
@@ -138,7 +141,7 @@ export function useStore<T>(select: (s: State) => T): T {
   );
 }
 
-/** Ticks or unticks a session, to close it with the others ticked. */
+/** Ticks or unticks a session, to do something to all the ticked ones at once. */
 export function toggleMark(pid: number): void {
   setState((st) => ({ marked: st.marked.includes(pid) ? st.marked.filter((p) => p !== pid) : [...st.marked, pid] }));
 }
@@ -234,9 +237,16 @@ export async function restartCoordinator(folder: string): Promise<void> {
   else if (r.ok) toast(r.message, "ok");
 }
 
-/** Puts the session in a folder, made if it is new; null takes it out. */
-export function setFolder(s: Session, folder: string | null): Promise<ActionResult> {
-  return act(`${s.pid}:folder`, `/api/sessions/${s.pid}/folder`, { folder });
+/** Puts sessions in a folder, made if it is new; null takes them out. Several go one after another, with one toast. */
+export async function setFolder(list: Session[], folder: string | null): Promise<ActionResult> {
+  const moving = list.filter((s) => s.folder !== folder);
+  const put = (s: Session, quiet: boolean) => act(`${s.pid}:folder`, `/api/sessions/${s.pid}/folder`, { folder }, quiet);
+  if (moving.length === 1) return put(moving[0], false);
+  let done = 0;
+  for (const s of moving) if ((await put(s, true)).ok) done++;
+  const message = folder ? `Moved ${done} sessions to “${folder}”` : `Took ${done} sessions out of their project`;
+  if (done) toast(message, "ok");
+  return { ok: done === moving.length, message };
 }
 
 /** Makes the session the coordinator of its folder, or takes that role away. */
@@ -323,6 +333,7 @@ function follow(st: State, next: Snapshot): Partial<State> {
     renaming: of(st.renaming),
     closing: st.closing === null ? null : (moved(st.closing) ?? st.closing),
     marked: st.marked.map(moved).filter((p) => p !== null),
+    folderPick: st.folderPick && { ...st.folderPick, pids: st.folderPick.pids.map(moved).filter((p) => p !== null) },
   };
 }
 

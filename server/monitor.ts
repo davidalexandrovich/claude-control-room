@@ -19,7 +19,7 @@ import { agentChoices } from "./agents.ts";
 import { agentUsages } from "./agent-usage.ts";
 import { byFolder } from "../shared/folders.ts";
 import { isDismissed } from "./dismissed.ts";
-import { coordinates, coordinatorOf, folderNames, folderOf, moveCoordinator, setFolder } from "./folders.ts";
+import { carryFolder, coordinates, coordinatorOf, folderNames, folderOf, moveCoordinator, setFolder } from "./folders.ts";
 import { ideOf, installedIdes, noteConnectedIdes } from "./ide.ts";
 import { mcpServers } from "./mcp.ts";
 import { childrenOf, measureMemory, memoryOf, memoryState } from "./memory.ts";
@@ -121,8 +121,7 @@ const CHECKING_MS = 20_000; // haiku has read a reply by then; after it, the wor
 async function carryOver(was: string, now: string): Promise<void> {
   const [name, taken] = await Promise.all([savedName(was), savedName(now)]);
   if (name && !taken) await saveName(now, name);
-  const folder = folderOf(was);
-  if (folder && !folderOf(now)) await setFolder(now, folder);
+  await carryFolder(was, now);
   await moveCoordinator(was, now);
   keepPlace(was, now);
 }
@@ -265,9 +264,10 @@ export class Monitor {
     // /clear starts a new conversation in the same process: it stays in the folder it was in.
     for (const f of live) {
       const was = this.files.get(f.pid)?.sessionId;
-      const folder = was && was !== f.sessionId ? folderOf(was) : null;
-      if (folder && !folderOf(f.sessionId)) void setFolder(f.sessionId, folder).catch(() => {});
-      if (was && was !== f.sessionId) void moveCoordinator(was, f.sessionId).catch(() => {});
+      if (was && was !== f.sessionId) {
+        void carryFolder(was, f.sessionId).catch(() => {});
+        void moveCoordinator(was, f.sessionId).catch(() => {});
+      }
       if (f.wasSessionId && !this.carried.has(f.sessionId)) {
         this.carried.add(f.sessionId);
         await carryOver(f.wasSessionId, f.sessionId).catch(() => {});

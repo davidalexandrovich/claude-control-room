@@ -21,8 +21,8 @@ import type { Monitor } from "./monitor.ts";
 import { findTranscript, noteMode, replyKey } from "./monitor.ts";
 import { readSessionFiles, type SessionFile } from "./session-files.ts";
 import { continueHere, endProcesses, forgetAsleep, hostedFile, jobKey, sleepRefusalNow, sleepSession, type Started, stopProcess, takeClaimsAlong, wakeSession } from "./sleeping.ts";
-import { addFolder, cleanFolder, coordinatorOf, folderNames, placeFolder, removeFolder, renameFolder, setCoordinator, setFolder, shiftFolder } from "./folders.ts";
-import { leadOptions, promotion, threadPrompt, writeThreadScript } from "./projects.ts";
+import { addFolder, cleanFolder, coordinatorOf, folderNamed, folderNames, placeFolder, removeFolder, renameFolder, setCoordinator, setFolder, shiftFolder } from "./folders.ts";
+import { leadOptions, memberOptions, promotion, writeThreadScript } from "./projects.ts";
 import { cleanName, saveName } from "./names.ts";
 import { launch, run, sleep } from "./proc.ts";
 import { notePhoneName } from "./phone-names.ts";
@@ -399,17 +399,21 @@ export async function placeSession(monitor: Monitor, pid: number, b: { above?: u
   return { ok: true, message: "Moved" };
 }
 
+// What the app calls a project is a folder in the code (folders.ts).
+const NO_NAME = "Type a project name first.";
+const GONE = "That project is gone.";
+
 /** Puts the session in a folder, made if it is new; null takes it out of its folder. */
 export async function folderSession(monitor: Monitor, pid: number, raw: unknown): Promise<ActionResult> {
   const s = find(monitor, pid);
   if (!s) return { ok: false, message: "That session is gone." };
   const folder = raw === null ? null : cleanFolder(raw);
-  if (raw !== null && !folder) return { ok: false, message: "Type a folder name first." };
-  if (folder === s.folder) return { ok: true, message: folder ? `Already in “${folder}”` : "It is in no folder" };
+  if (raw !== null && !folder) return { ok: false, message: NO_NAME };
+  if (folder === s.folder) return { ok: true, message: folder ? `Already in “${folder}”` : "It is in no project" };
   try {
     await setFolder(s.sessionId, folder);
   } catch (err) {
-    return { ok: false, message: `The folder was not saved: ${(err as Error).message}` };
+    return { ok: false, message: `The project was not saved: ${(err as Error).message}` };
   }
   await monitor.fresh();
   return { ok: true, message: folder ? `Moved to “${folder}”` : `Taken out of “${s.folder}”` };
@@ -445,12 +449,12 @@ export async function coordinate(monitor: Monitor, pid: number, on: boolean): Pr
 /** Makes an empty folder, to drag sessions into. */
 export async function newFolder(monitor: Monitor, raw: unknown): Promise<ActionResult> {
   const name = cleanFolder(raw);
-  if (!name) return { ok: false, message: "Type a folder name first." };
+  if (!name) return { ok: false, message: NO_NAME };
   if (folderNames().includes(name)) return { ok: false, message: `There is a “${name}” already.` };
   try {
     await addFolder(name);
   } catch (err) {
-    return { ok: false, message: `The folder was not saved: ${(err as Error).message}` };
+    return { ok: false, message: `The project was not saved: ${(err as Error).message}` };
   }
   await monitor.fresh();
   return { ok: true, message: `Made “${name}”` };
@@ -462,12 +466,12 @@ export async function editFolder(
   b: { name?: unknown; rename?: unknown; remove?: unknown; shift?: unknown; before?: unknown },
 ): Promise<ActionResult> {
   const name = typeof b.name === "string" && folderNames().includes(b.name) ? b.name : null;
-  if (!name) return { ok: false, message: "That folder is gone." };
+  if (!name) return { ok: false, message: GONE };
   let message: string;
   try {
     if (b.rename !== undefined) {
       const to = cleanFolder(b.rename);
-      if (!to) return { ok: false, message: "Type a folder name first." };
+      if (!to) return { ok: false, message: NO_NAME };
       const into = to !== name && folderNames().includes(to);
       await renameFolder(name, to);
       await connectionsFollow(name, to);
@@ -482,14 +486,14 @@ export async function editFolder(
     } else if (b.before !== undefined) {
       // Dragged in front of another folder, or past them all.
       const before = b.before === null ? null : typeof b.before === "string" && folderNames().includes(b.before) ? b.before : undefined;
-      if (before === undefined) return { ok: false, message: "That folder is gone." };
+      if (before === undefined) return { ok: false, message: GONE };
       await placeFolder(name, before);
       message = "Moved";
     } else {
       return { ok: false, message: "Nothing to change" };
     }
   } catch (err) {
-    return { ok: false, message: `The folder was not saved: ${(err as Error).message}` };
+    return { ok: false, message: `The project was not saved: ${(err as Error).message}` };
   }
   await monitor.fresh();
   return { ok: true, message };
@@ -584,15 +588,19 @@ interface NewSessionBody {
   account?: unknown; // the config folder of an account in Settings; left out, the usual one
   tool?: unknown; // another coding agent, such as "codex"; left out, Claude Code
   worktree?: unknown; // a name: Claude Code makes a git worktree and branch of it for the session
+  folder?: unknown; // the folder you sort it into, made if it is new
   coordinatorFor?: unknown; // a folder: the session becomes its coordinator (projects.ts)
   restart?: unknown; // with coordinatorFor: continue the folder's last coordinator instead
   thread?: unknown; // a folder with a coordinator: the session becomes one of its threads, on the coordinator's account
 }
 
-/** Starts Claude Code in Control Room, in a folder of your choice, with an optional first message. */
+/** Starts Claude Code in Control Room, where you pick, with an optional first message, and puts it in a project if you want. */
 export async function newSession(monitor: Monitor, b: NewSessionBody): Promise<Started> {
   const prompt = typeof b.prompt === "string" && b.prompt.trim() ? b.prompt.trim() : null;
-  if (b.tool !== undefined && b.tool !== "claude") return newAgentSession(monitor, b.tool, typeof b.cwd === "string" ? b.cwd : "", prompt);
+  const into = b.folder ?? null;
+  const folder = into === null ? null : cleanFolder(into);
+  if (into !== null && !folder) return { ok: false, message: NO_NAME };
+  if (b.tool !== undefined && b.tool !== "claude") return newAgentSession(monitor, b.tool, typeof b.cwd === "string" ? b.cwd : "", prompt, folder);
   // Left out, each one is Claude Code's own default.
   const o: StartOptions = {
     cwd: typeof b.cwd === "string" ? b.cwd : "",
@@ -607,7 +615,9 @@ export async function newSession(monitor: Monitor, b: NewSessionBody): Promise<S
   const account = b.account ? accountByDir(b.account) : null;
   if (b.account && !account) return { ok: false, message: "That account is not in Settings any more." };
   if (b.coordinatorFor !== undefined) return newCoordinator(monitor, b.coordinatorFor, { ...o, account }, b.restart === true);
-  return launchClaude(monitor, { ...o, account });
+  if (!folder) return launchClaude(monitor, { ...o, account });
+  const told = await memberOptions(folder, "you", account);
+  return launchClaude(monitor, { ...o, account, ...told }, (f) => setFolder(f.sessionId, folder, "you"));
 }
 
 /**
@@ -642,20 +652,19 @@ function liveCoordinator(monitor: Monitor, folder: string): Session | null {
 }
 
 /**
- * Starts a coordinator for a folder, which runs it as a project: in the folder, told how to start threads, and allowed
- * to run the thread script without asking. `restart` continues the last one, in its folder and on its account.
+ * Starts a folder's coordinator: in the folder, told how to start threads, and allowed to run the thread script without
+ * asking. `restart` continues the last one, where it ran and on its account.
  */
 async function newCoordinator(monitor: Monitor, raw: unknown, o: StartOptions, restart: boolean): Promise<Started> {
   const folder = existingFolder(raw);
-  if (!folder) return { ok: false, message: "That folder is gone." };
+  if (!folder) return { ok: false, message: GONE };
   const live = liveCoordinator(monitor, folder);
   if (live) return { ok: false, message: `“${folder}” has a coordinator already.`, pid: live.pid };
   await writeThreadScript();
   const was = restart ? coordinatorOf(folder) : null;
-  const promoted = was?.promoted ? { promoted: true } : {};
   const adopt = async (f: SessionFile) => {
     await setFolder(f.sessionId, folder);
-    await setCoordinator(folder, { sessionId: f.sessionId, cwd: f.cwd, account: f.account?.dir ?? null, ...promoted });
+    await setCoordinator(folder, { ...was, sessionId: f.sessionId, cwd: f.cwd, account: f.account?.dir ?? null });
   };
   const lead = leadOptions(folder, was?.promoted);
   if (!restart) return launchClaude(monitor, { ...o, ...lead }, adopt);
@@ -667,16 +676,15 @@ async function newCoordinator(monitor: Monitor, raw: unknown, o: StartOptions, r
 
 /** Starts a thread of a folder's coordinator: in the folder, on the coordinator's account, told whom to report to. */
 async function newThread(monitor: Monitor, raw: unknown, o: StartOptions): Promise<Started> {
-  const folder = existingFolder(raw);
-  if (!folder) return { ok: false, message: `There is no folder “${String(raw)}” in Control Room.` };
+  const folder = typeof raw === "string" ? folderNamed(raw) : null;
+  if (!folder) return { ok: false, message: `There is no project “${String(raw)}” in Control Room.` };
   const lead = liveCoordinator(monitor, folder);
   if (!lead) return { ok: false, message: `“${folder}” has no coordinator running.` };
-  // The name in its session file is the one SendMessage reaches; a tile's fallback name is not an address.
-  const address = (await readSessionFiles()).find((f) => f.pid === lead.pid)?.name;
-  if (!address) return { ok: false, message: `“${folder}”'s coordinator has no name other sessions can message it by.` };
   // On its coordinator's account, so the two see the same sessions in ListAgents.
   const account = lead.account ? accountByDir(lead.account.dir) : null;
-  return launchClaude(monitor, { ...o, account, appendSystemPrompt: threadPrompt(folder, address) }, (f) => setFolder(f.sessionId, folder));
+  const told = await memberOptions(folder, "coordinator", account);
+  if (!told.appendSystemPrompt) return { ok: false, message: `“${folder}”'s coordinator has no name other sessions can message it by.` };
+  return launchClaude(monitor, { ...o, account, ...told }, (f) => setFolder(f.sessionId, folder, "coordinator"));
 }
 
 /**
@@ -692,16 +700,19 @@ export function landedElsewhere(picked: AccountRef | null, landed: AccountRef | 
 const STOPPED_AT_START = "Claude Code stopped right after it started. Run claude in that folder in a terminal once to see why.";
 
 /** Starts another coding agent, such as Codex, in a console here. It shows as a tile once it runs, which is at once. */
-async function newAgentSession(monitor: Monitor, id: unknown, cwd: string, prompt: string | null): Promise<ActionResult & { pid?: number; name?: string }> {
+async function newAgentSession(monitor: Monitor, id: unknown, cwd: string, prompt: string | null, folder: string | null): Promise<ActionResult & { pid?: number; name?: string }> {
   const tool = agentTool(id);
   if (!tool) return { ok: false, message: "That coding agent is not in Control Room any more." };
   const r = await startAgent(cwd, tool, prompt);
   if (!r.ok || !r.name) return r;
   await monitor.fresh();
   const s = monitor.snapshot?.sessions.find((x) => x.sessionId === r.name);
-  return s
-    ? { ok: true, message: `Started ${tool.label}`, pid: s.pid, name: r.name }
-    : { ok: false, message: `${tool.label} stopped right after it started. Run ${tool.bin} in that folder in a terminal once to see why.` };
+  if (!s) return { ok: false, message: `${tool.label} stopped right after it started. Run ${tool.bin} in that folder in a terminal once to see why.` };
+  if (folder) {
+    await setFolder(r.name, folder, "you");
+    await monitor.fresh();
+  }
+  return { ok: true, message: `Started ${tool.label}`, pid: s.pid, name: r.name };
 }
 const moving = new Set<number>();
 

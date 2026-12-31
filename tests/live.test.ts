@@ -1,4 +1,4 @@
-// The phone, rename, sleep and wake paths from end to end: the real server code types into a real tmux, where a
+// The phone, rename, sleep, wake and project paths from end to end: the real server code types into a real tmux, where a
 // stand-in for Claude Code runs (stand-in-claude.mjs). Everything is in a home folder and on a tmux server of the test's own.
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -40,6 +40,15 @@ describe.skipIf(!TMUX)("a session from start to sleep and back", () => {
     execFileSync(TMUX!, ["-L", SOCKET, "send-keys", "-t", `=${hosted.hostedName(s.tmux)}:`, "-l", text]);
     await new Promise((r) => setTimeout(r, 200));
   };
+  /** A first message and Claude's reply to it: a session without a conversation can't sleep. */
+  const talk = (sessionId: string) => {
+    const folder = join(home, ".claude", "projects", work.replace(/[^a-zA-Z0-9]/g, "-"));
+    mkdirSync(folder, { recursive: true });
+    const at = new Date().toISOString();
+    const said = { type: "user", message: { content: "Fix the cart" }, timestamp: at };
+    const reply = { type: "assistant", message: { model: "claude-opus-5-5", stop_reason: "end_turn", content: [{ type: "text", text: "It is fixed. Should I push it?" }] }, timestamp: at };
+    writeFileSync(join(folder, `${sessionId}.jsonl`), `${JSON.stringify(said)}\n${JSON.stringify(reply)}\n`);
+  };
   const CLEAR = "\u0015";
   const box = async () => (await typing.boxOf(await now()))!;
 
@@ -65,12 +74,7 @@ describe.skipIf(!TMUX)("a session from start to sleep and back", () => {
     expect(r).toMatchObject({ ok: true, message: "Started" });
     pid = r.pid!;
     id = monitor.snapshot!.sessions.find((s) => s.pid === pid)!.sessionId;
-    const folder = join(home, ".claude", "projects", work.replace(/[^a-zA-Z0-9]/g, "-"));
-    mkdirSync(folder, { recursive: true });
-    const at = new Date().toISOString();
-    const said = { type: "user", message: { content: "Fix the cart" }, timestamp: at };
-    const reply = { type: "assistant", message: { model: "claude-opus-5-5", stop_reason: "end_turn", content: [{ type: "text", text: "It is fixed. Should I push it?" }] }, timestamp: at };
-    writeFileSync(join(folder, `${id}.jsonl`), `${JSON.stringify(said)}\n${JSON.stringify(reply)}\n`);
+    talk(id);
   }, 30_000);
 
   afterAll(() => {
@@ -185,7 +189,7 @@ describe.skipIf(!TMUX)("a session from start to sleep and back", () => {
 
   it("becomes the coordinator of its folder while it runs, and stays that through its sleep", async () => {
     const lead = (on = true) => actions.coordinate(monitor, pid, on);
-    expect(await lead()).toEqual({ ok: false, message: "Put it in a folder first." });
+    expect(await lead()).toEqual({ ok: false, message: "Put it in a project first." });
     await actions.folderSession(monitor, pid, "Cart work");
     await type("half a mess");
     expect(await lead()).toEqual({ ok: true, message: "“Cart” coordinates “Cart work” now." });
@@ -207,20 +211,73 @@ describe.skipIf(!TMUX)("a session from start to sleep and back", () => {
     expect(args[args.indexOf("--allowed-tools") + 1]).toBe(`Bash(${THREAD_SCRIPT}:*)`);
   });
 
+  /** What the session that started last was told on top of Claude Code's own system prompt. */
+  const told = () => {
+    const args = JSON.parse(read("started.log").at(-1)!) as string[];
+    const at = args.indexOf("--append-system-prompt");
+    return at < 0 ? null : args[at + 1];
+  };
+  const close = async (which: number) => expect((await actions.closeSession(monitor, which, { close: true, deleteWorktree: false, force: false })).ok).toBe(true);
+  const tile = (which: number | undefined) => monitor.snapshot!.sessions.find((s) => s.pid === which)!;
+
+  it("starts a session in a project: one that has a coordinator, or a new one", async () => {
+    const start = (folder?: unknown) => actions.newSession(monitor, { cwd: work, folder });
+    const count = read("started.log").length;
+    expect(await start("  ")).toEqual({ ok: false, message: "Type a project name first." });
+    expect(read("started.log")).toHaveLength(count);
+
+    const mine = await start("Cart work");
+    expect(mine).toMatchObject({ ok: true, message: "Started" });
+    expect(tile(mine.pid)).toMatchObject({ folder: "Cart work", coordinates: null });
+    expect(told()).toMatch(/^You are a session of the project "Cart work"[\s\S]*tell the coordinator with SendMessage \(to: "Cart"\)/);
+    // Asleep and awake again, it still knows that. One you put there later was never told, and is not now.
+    talk(tile(mine.pid).sessionId);
+    const sleepAndWake = async (which: number) => {
+      await monitor.fresh();
+      expect(await sleeping.sleepSession(monitor, which)).toMatchObject({ ok: true });
+      return (await sleeping.wakeSession(monitor, monitor.snapshot!.sessions.find((s) => s.asleep)!.pid)).pid!;
+    };
+    let second = await sleepAndWake(mine.pid!);
+    expect(told()).toMatch(/^You are a session of the project "Cart work"/);
+    await actions.folderSession(monitor, second, null);
+    await actions.folderSession(monitor, second, "Cart work");
+    second = await sleepAndWake(second);
+    expect([tile(second).folder, told()]).toEqual(["Cart work", null]);
+    await close(second);
+
+    // Another account's sessions can't message the coordinator, so nobody tells them to.
+    const { memberOptions } = await import("../server/projects.ts");
+    expect(await memberOptions("Cart work", "you", null)).toHaveProperty("appendSystemPrompt");
+    expect(await memberOptions("Cart work", "you", { dir: join(home, ".claude-personal"), label: "Personal" })).toEqual({});
+
+    // A new project is there once its first session is.
+    const fresh = await start(" Checkout   v2 ");
+    expect([tile(fresh.pid).folder, told(), monitor.snapshot!.folders]).toEqual(["Checkout v2", null, ["Cart work", "Checkout v2"]]);
+    await close(fresh.pid!);
+    const none = await start();
+    expect([tile(none.pid).folder, told()]).toEqual([null, null]);
+    await close(none.pid!);
+    await actions.editFolder(monitor, { name: "Checkout v2", remove: true });
+  }, 30_000);
+
   it("starts sessions in its folder, which report to it, until it is the coordinator no longer", async () => {
+    // It was told the name the project had then, and still uses it.
+    await actions.editFolder(monitor, { name: "Cart work", rename: "Cart" });
+    await actions.editFolder(monitor, { name: "Cart", rename: "All cart work" });
     const thread = await actions.newSession(monitor, { thread: "Cart work", cwd: work, prompt: "Test the cart" });
     expect(thread).toMatchObject({ ok: true, message: "Started" });
-    const args = JSON.parse(read("started.log").at(-1)!) as string[];
-    expect(args[args.indexOf("--append-system-prompt") + 1]).toContain('SendMessage (to: "Cart")');
-    const second = monitor.snapshot!.sessions.find((s) => s.pid === thread.pid)!;
+    expect(told()).toMatch(/^You are a thread of the project "All cart work"[\s\S]*SendMessage \(to: "Cart"\)/);
+    await actions.editFolder(monitor, { name: "All cart work", rename: "Cart work" });
+    const second = tile(thread.pid);
     expect([second.folder, second.coordinates]).toEqual(["Cart work", null]);
     expect(await actions.coordinate(monitor, second.pid, true)).toEqual({ ok: false, message: "“Cart” is the coordinator of “Cart work” already." });
 
     expect(await actions.coordinate(monitor, pid, false)).toEqual({ ok: true, message: "“Cart” is not the coordinator of “Cart work” any more." });
     expect([(await now()).coordinates, (await now()).folder, monitor.snapshot!.coordinated]).toEqual([null, "Cart work", []]);
     expect((await actions.newSession(monitor, { thread: "Cart work", cwd: work, prompt: "More" })).message).toBe("“Cart work” has no coordinator running.");
+    expect((await actions.newSession(monitor, { thread: "Gone", cwd: work, prompt: "More" })).message).toBe("There is no project “Gone” in Control Room.");
     expect(await actions.coordinate(monitor, pid, false)).toEqual({ ok: false, message: "It is not a coordinator." });
-    expect((await actions.closeSession(monitor, second.pid, { close: true, deleteWorktree: false, force: false })).ok).toBe(true);
+    await close(second.pid);
     expect(read("to-claude.log")).toHaveLength(3);
   });
 

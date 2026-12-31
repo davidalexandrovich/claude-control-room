@@ -44,7 +44,7 @@ import {
   toPhone,
 } from "../lib/sessionActions.ts";
 import { act, closeName, openInIde, openSession, opensHere, setCoordinator, setState, showConsole, useIdeName, useOpenPlace, useStore } from "../store.ts";
-import { FolderPicker } from "./Folders.tsx";
+import { FolderPicker, useGone, walkMenu } from "./Folders.tsx";
 import { NameEditor, openUrl } from "./Monitor.tsx";
 import { StateMark } from "./Primitives.tsx";
 import { blocked, type What } from "./Tuning.tsx";
@@ -61,6 +61,7 @@ const TUNES: { what: What; label: string; choices: Choice[] }[] = [
 export function SessionMenu() {
   const at = useStore((st) => st.menu);
   const s = useStore((st) => (st.menu && st.snapshot?.sessions.find((x) => x.pid === st.menu!.pid)) || null);
+  useGone(!!at && !s, () => setState({ menu: null }));
   if (!at || !s) return null;
   return <Menu key={`${at.pid}:${at.x}:${at.y}`} s={s} x={at.x} y={at.y} />;
 }
@@ -137,7 +138,7 @@ function Menu({ s, x, y }: { s: Session; x: number; y: number }) {
   const [style, setStyle] = useState<CSSProperties>({ left: x, top: y, visibility: "hidden" });
   const [renaming, setRenaming] = useState(false);
   const [addingFolder, setAddingFolder] = useState(false);
-  // A name being typed, the session's or a new folder's: Esc and clicks away end the typing, not the menu.
+  // A name being typed, the session's or a new project's: Esc and clicks away end the typing, not the menu.
   const renamingNow = useRef(false);
   renamingNow.current = renaming || addingFolder;
   const busy = useStore((st) => st.busy);
@@ -186,23 +187,12 @@ function Menu({ s, x, y }: { s: Session; x: number; y: number }) {
 
   const needsHelper = s.ide === "vscode" && !s.vscodeLinked;
 
-  // Up and down walk the menu, as in any menu; Enter or Space picks. Each item's own key works too: the page's key
-  // handler sends it to this session while the menu is open.
-  const walk = (e: React.KeyboardEvent) => {
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-    e.preventDefault();
-    const items = [...box.current!.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
-    const i = items.indexOf(document.activeElement as HTMLButtonElement);
-    const next = e.key === "ArrowDown" ? (i + 1) % items.length : i <= 0 ? items.length - 1 : i - 1;
-    items[next]?.focus();
-  };
-
   const q = a.question;
   const idle = a.kind === "idle" || a.kind === "inactive";
   const phone = phoneButton(s);
   const cantSleep = sleepRefusal(s);
   const cantLead = leadRefusal(s, order ?? []);
-  // To the front or the end of its folder: the list keeps each folder together.
+  // To the front or the end of its project: the list keeps each project together.
   const mine = order?.filter((x) => x.folder === s.folder);
   const first = mine?.[0];
   const last = mine?.[mine.length - 1];
@@ -219,7 +209,8 @@ function Menu({ s, x, y }: { s: Session; x: number; y: number }) {
       aria-label={`${s.name}: actions`}
       tabIndex={-1}
       style={style}
-      onKeyDown={walk}
+      // Each item's own key works too: the page's key handler sends it to this session while the menu is open.
+      onKeyDown={walkMenu}
       onClick={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.preventDefault()}
     >
@@ -277,7 +268,7 @@ function Menu({ s, x, y }: { s: Session; x: number; y: number }) {
           keys="open"
           onClick={run(() => openSession(s))}
         />
-        {(s.hosted || s.served) && <Item icon={<CodeXml size={14} />} label={`Open in ${ide}`} keys="ide" tip="Open its folder, to see the changes" onClick={run(() => openInIde(s))} />}
+        {(s.hosted || s.served) && <Item icon={<CodeXml size={14} />} label={`Open in ${ide}`} keys="ide" tip="Open the folder it works in, to see the changes" onClick={run(() => openInIde(s))} />}
         <Item icon={<PanelRight size={14} />} label="Show details" keys="details" onClick={run(() => showDetails(s))} />
         <Item icon={<PictureInPicture2 size={14} />} label="Pop out to its own window" keys="popout" onClick={run(() => popoutSession(s.pid))} />
         <Item

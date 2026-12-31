@@ -1,6 +1,7 @@
-// Close several sessions at once: tick each one's number box (or ⌘-click it), then Close in the bar above the sessions.
-// It closes them one after another, as the × would with its first box only: claims released, worktrees kept.
-import { Bot, Check, SquareTerminal, Trash2 } from "lucide-react";
+// Close several sessions at once, or put them in a project: tick each one's number box (or ⌘-click it), then use the bar
+// above the sessions. Close closes them one after another, as the × would with its first box only: claims released,
+// worktrees kept.
+import { Bot, Check, Layers, SquareTerminal, Trash2 } from "lucide-react";
 import { motion } from "motion/react";
 import { useEffect, useState } from "react";
 import { closedSummary, liveMarks } from "../../../shared/marks.ts";
@@ -8,6 +9,7 @@ import { needsYou } from "../../../shared/state.ts";
 import type { ActionResult, Session } from "../../../shared/types.ts";
 import { plural } from "../lib/format.ts";
 import { api, getState, setState, toast, toggleMark, useStore } from "../store.ts";
+import { pickFolder } from "./Folders.tsx";
 import { Spinner, StateMark } from "./Primitives.tsx";
 
 /** A tile's or a row's number box, which a click ticks. `tip`: what the number does, if it has one. */
@@ -19,7 +21,7 @@ export function MarkKey({ s, label, tip }: { s: Session; label: string; tip?: st
       role="checkbox"
       aria-checked={on}
       aria-label={`Mark ${s.name}`}
-      data-tip={on ? "Marked · click to unmark" : `${tip ? `${tip} · c` : "C"}lick to mark it, to close several at once`}
+      data-tip={on ? "Marked · click to unmark" : `${tip ? `${tip} · c` : "C"}lick to mark it, to close several at once or put them in a project`}
       onClick={(e) => {
         e.stopPropagation();
         toggleMark(s.pid);
@@ -38,12 +40,15 @@ export function useMarks(): number[] {
 }
 
 /** In place of the wall's title while sessions are marked. */
-export function MarkBar({ count }: { count: number }) {
+export function MarkBar({ pids }: { pids: number[] }) {
   return (
-    <div className="mark-bar" role="toolbar" aria-label="Marked sessions">
-      <span className="mark-count">{count} marked</span>
+    <div className="mark-bar" role="toolbar" aria-label={plural(pids.length, "marked session")}>
+      <span className="mark-count">{pids.length} marked</span>
+      <button type="button" className="btn btn-sm btn-ghost" data-tip="Put them in a project, or take them out" data-tip-side="bottom" onClick={(e) => pickFolder(e, pids)}>
+        <Layers size={13} /> Project…
+      </button>
       <button type="button" className="btn btn-sm btn-danger" onClick={() => setState({ closingMarked: true })}>
-        <Trash2 size={13} /> Close {count}…
+        <Trash2 size={13} /> Close {pids.length}…
       </button>
       <button type="button" className="btn btn-sm btn-ghost" data-tip="Esc" onClick={() => setState({ marked: [] })}>
         Clear

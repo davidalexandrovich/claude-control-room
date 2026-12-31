@@ -26,6 +26,8 @@ import { MarkBar, useMarks } from "./Marks.tsx";
 import { TerminalTile } from "./TerminalTile.tsx";
 
 const GAP = 14;
+// The room around the tiles, as .wall-grid has it. A tile's project sits on its top edge, so there is more of it above.
+const EDGE = { x: 6, y: 14 };
 
 /** The element's size; a callback ref, so it starts measuring whenever the element appears. */
 function useBox<T extends HTMLElement>(): [(el: T | null) => void, { w: number; h: number }] {
@@ -114,7 +116,7 @@ export function WallToolbar({ sessions, layout }: { sessions: Session[]; layout:
   return (
     <div className="wall-bar">
       {marks.length > 0 ? (
-        <MarkBar count={marks.length} />
+        <MarkBar pids={marks} />
       ) : (
         <div className="wall-title">
           <h2>Sessions</h2>
@@ -201,7 +203,7 @@ export function Wall({ sessions, layout }: { sessions: Session[]; layout: Settin
   if (layout === "focus") return <FocusView sessions={shown} empty={<EmptyWall filter={filter} total={sessions.length} />} />;
 
   // Until the wall is measured, lay tiles out as plain rows instead of a zero-size fit.
-  const fit = layout === "fit" && box.w > 0 && box.h > 0 ? fitWall(shown.length, box.w - 6, box.h - 6, GAP) : null;
+  const fit = layout === "fit" && box.w > 0 && box.h > 0 ? fitWall(shown.length, box.w - EDGE.x, box.h - EDGE.y, GAP) : null;
   const style =
     fit && !fit.scroll
       ? { gridTemplateColumns: `repeat(${fit.cols}, ${fit.tileW}px)`, gridAutoRows: `${fit.tileH}px`, alignContent: "center", justifyContent: "center" }
@@ -218,12 +220,8 @@ export function Wall({ sessions, layout }: { sessions: Session[]; layout: Settin
           <div className="wall-grid" style={style}>
             <AnimatePresence mode="popLayout">
               {shown.map((s, i) => {
-                const first = s.folder !== null && shown[i - 1]?.folder !== s.folder;
-                return s.terminal ? (
-                  <TerminalTile key={s.sessionId} s={s} index={i} selected={selected === s.pid} first={first} />
-                ) : (
-                  <Monitor key={s.sessionId} s={s} index={i} selected={selected === s.pid} first={first} />
-                );
+                const Tile = s.terminal ? TerminalTile : Monitor;
+                return <Tile key={s.sessionId} s={s} index={i} selected={selected === s.pid} />;
               })}
             </AnimatePresence>
           </div>

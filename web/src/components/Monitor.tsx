@@ -27,7 +27,7 @@ import { popoutSession } from "../lib/native.ts";
 import { dismissNeed, toPhone } from "../lib/sessionActions.ts";
 import { act, api, openMenu, openSession, setState, toggleMark, useOpenPlace, useStore } from "../store.ts";
 import { withKey } from "../lib/keys.ts";
-import { CoordinatorChip, FolderChip } from "./Folders.tsx";
+import { ProjectLabel } from "./Folders.tsx";
 import { MarkKey } from "./Marks.tsx";
 import { IconButton, Ring, Since, StateMark } from "./Primitives.tsx";
 import { TuneChips } from "./Tuning.tsx";
@@ -390,8 +390,8 @@ export function taskLine(s: Session): string {
   return s.nameSource === "summary" ? (s.summary.now ?? "") : s.summary.headline;
 }
 
-/** `first`: the first card of its folder, which carries the folder's chip. Drawn again only when something in it changed. */
-export const Monitor = memo(function Monitor({ s, index, selected, first }: { s: Session; index: number; selected: boolean; first: boolean }) {
+/** Drawn again only when something in it changed. */
+export const Monitor = memo(function Monitor({ s, index, selected }: { s: Session; index: number; selected: boolean }) {
   const a = s.activity;
   // The plain-English "now" line tells an idle session's state best, unless the task line already shows it. One that
   // goes on by itself says what it waits for.
@@ -418,6 +418,7 @@ export const Monitor = memo(function Monitor({ s, index, selected, first }: { s:
       draggable
     >
       <div className="mon-screen" aria-hidden />
+      <ProjectLabel s={s} look="card" />
       <header className="mon-head">
         <MarkKey s={s} label={String(index + 1)} tip={index < 9 ? `Press ${index + 1} or ⌘${index + 1} to select` : undefined} />
         {renaming ? <NameEditor s={s} className="mon-title" onDone={() => setState({ renaming: null })} /> : <h3 className="mon-title">{s.name}</h3>}
@@ -439,10 +440,8 @@ export const Monitor = memo(function Monitor({ s, index, selected, first }: { s:
       <p className="mon-task">{taskLine(s)}</p>
 
       <div className="mon-chips">
-        {first && s.folder && <FolderChip name={s.folder} />}
         <AsleepChip s={s} />
         <ServedChip s={s} />
-        {s.coordinates && <CoordinatorChip folder={s.coordinates} />}
         <AccountChip s={s} />
         {s.pr && <PrChip pr={s.pr} pid={s.pid} />}
         <StoryChip s={s} />

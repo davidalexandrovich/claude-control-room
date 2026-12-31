@@ -6,21 +6,27 @@ import { fillSlots, pickPrompt as pickInto, promptSlots } from "../../../shared/
 import type { ActionResult, SavedPrompt, Snapshot } from "../../../shared/types.ts";
 import { api, consoleName, getState, remember, setState, startAccount, startFolder, stored, toast } from "../store.ts";
 import { FolderChoice, folderChoices, typesFirst } from "./FolderChoice.tsx";
+import { MAX_FOLDER } from "./Folders.tsx";
 import { PromptChips, SavePromptButton, usePrompts } from "./Prompts.tsx";
 
 const Console = lazy(() => import("./Console.tsx"));
 
 export function NewSessionDialog({ snap }: { snap: Snapshot }) {
   const choices = useMemo(() => folderChoices(snap), []);
-  // Opened from a folder's menu, it starts that folder's coordinator. Read once; it is cleared when the dialog closes.
-  const coordinatorFor = useMemo(() => getState().coordinatorFor, []);
-  useEffect(() => () => setState({ coordinatorFor: null }), []);
-  // A coordinator starts where the folder's sessions work. Else the folder of the account you are on, else the last one
-  // you started in.
-  const [cwd, setCwd] = useState(() => {
-    const inFolder = coordinatorFor ? snap.sessions.find((s) => s.folder === coordinatorFor && !s.terminal) : null;
-    return (inFolder && (inFolder.git?.root ?? inFolder.cwd)) || startFolder(getState()) || choices[0] || "";
-  });
+  // Opened from a project's menu, it starts a session in that project, or the project's coordinator. Read once; both are
+  // cleared when the dialog closes.
+  const { newIn, coordinatorFor } = useMemo(getState, []);
+  useEffect(() => () => setState({ newIn: null, coordinatorFor: null }), []);
+  const [project, setProject] = useState(newIn ?? "");
+  const [naming, setNaming] = useState(false); // `project` is a new one, whose name you type
+  const leadOf = (name: string) => snap.sessions.find((s) => s.coordinates === name);
+  // Where a project's sessions work: the main checkout, not the worktree of one of them.
+  const homeOf = (name: string | null) => {
+    const one = name ? snap.sessions.find((s) => s.folder === name && !s.terminal) : null;
+    return one ? (one.git?.mainRoot ?? one.cwd) : null;
+  };
+  // A project's own folder, else the one of the account you are on, else the last one you started in.
+  const [cwd, setCwd] = useState(() => homeOf(coordinatorFor ?? newIn) || startFolder(getState()) || choices[0] || "");
   const folderPicked = useRef(false);
   const pickCwd = (folder: string) => {
     folderPicked.current = true;
@@ -89,12 +95,27 @@ export function NewSessionDialog({ snap }: { snap: Snapshot }) {
   };
   // The config folder of another account, or "" for the usual one: the one you are on. Never the last choice: one
   // session on a personal account must not put the next ones there too.
-  const [account, setAccount] = useState(() => startAccount(getState()));
-  // Another account takes you to its folder, until you pick a folder yourself.
+  const accountOf = (name: string) => {
+    const lead = leadOf(name);
+    return lead ? (lead.account?.dir ?? "") : null;
+  };
+  const [account, setAccount] = useState(() => (newIn ? accountOf(newIn) : null) ?? startAccount(getState()));
+  const accountPicked = useRef(false);
+  // Another account takes you to its folder, until you pick a folder or a project yourself.
   const pickAccount = (next: string) => {
+    accountPicked.current = true;
     setAccount(next);
-    const folder = folderPicked.current ? null : startFolder(getState(), next);
+    const folder = folderPicked.current || homeOf(project) ? null : startFolder(getState(), next);
     if (folder) setCwd(folder);
+  };
+  // A project takes you to its folder and to its coordinator's account, until you pick those yourself. Only two sessions
+  // on the same account can send each other messages.
+  const pickProject = (name: string) => {
+    setNaming(false);
+    setProject(name);
+    const on = accountPicked.current ? account : (accountOf(name) ?? startAccount(getState()));
+    setAccount(on);
+    if (!folderPicked.current) setCwd(homeOf(name) || startFolder(getState(), on) || choices[0] || "");
   };
   const chosen = snap.otherAccounts.find((a) => a.dir === account) ?? null;
   // Claude Code, or another coding agent such as Codex. Claude Code each time: one try of another must not stick.
@@ -126,7 +147,8 @@ export function NewSessionDialog({ snap }: { snap: Snapshot }) {
     if (s) setState({ panel: null, drawer: s.pid, selected: s.pid, typeInto: s.pid });
   }, [waiting, snap]);
 
-  const canStart = !!cwd.trim() && !starting && snap.setup.tmuxReady;
+  const lead = !naming && project ? leadOf(project) : undefined;
+  const canStart = !!cwd.trim() && !starting && snap.setup.tmuxReady && !(naming && !project.trim());
   // Enter starts it, as in Claude Code; Shift+Enter is a new line. Not while an input method still composes a word.
   const enterStarts = (e: React.KeyboardEvent) => {
     if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
@@ -138,9 +160,9 @@ export function NewSessionDialog({ snap }: { snap: Snapshot }) {
     if (!canStart) return;
     setStarting(true);
     type Started = ActionResult & { pid?: number; name?: string; note?: string };
-    const r = await api<Started>("/api/sessions/new", agent ? { cwd: cwd.trim(), prompt: fillSlots(prompt, slotValues), tool } : { cwd: cwd.trim(), prompt: fillSlots(prompt, slotValues), ...tune, account: account || undefined, coordinatorFor: coordinatorFor ?? undefined }).catch(
-      (err: Error) => ({ ok: false, message: err.message }) as Started,
-    );
+    const what = { cwd: cwd.trim(), prompt: fillSlots(prompt, slotValues), folder: project.trim() || undefined };
+    const how = agent ? { tool } : { ...tune, account: account || undefined, coordinatorFor: coordinatorFor ?? undefined };
+    const r = await api<Started>("/api/sessions/new", { ...what, ...how }).catch((err: Error) => ({ ok: false, message: err.message }) as Started);
     // On another account than the one picked: your shell sent it there. Said either way, closed or not.
     if (r.note) toast(r.note, "error");
     // Closed while it started: the session runs, and shows in the list, but nothing jumps at you.
@@ -185,48 +207,97 @@ export function NewSessionDialog({ snap }: { snap: Snapshot }) {
             <h2 id="new-title">{coordinatorFor ? `Coordinator for “${coordinatorFor}”` : "New session"}</h2>
             <p className="dialog-sub">
               {coordinatorFor
-                ? "It runs the folder as a project: it splits the work into tasks, starts a session in the folder for each one, on a branch of its own, and follows them. You approve their tools here as usual."
+                ? "It splits the project into tasks, starts a session in the project for each one, on a branch of its own, and follows them. You approve their tools here as usual."
                 : `${agent?.label ?? "Claude Code"} starts in Control Room. You type to it in its console here, no terminal needed.`}
             </p>
 
-            <FolderChoice choices={choices} value={cwd} onPick={pickCwd} onKeyDown={enterStarts} />
-
-            {snap.setup.agents.length > 0 && !coordinatorFor && (
-              <label className="field">
-                <span className="field-label">Agent</span>
-                <select className="select" value={tool} onChange={(e) => setTool(e.target.value)}>
-                  <option value="claude">Claude Code</option>
-                  {snap.setup.agents.map((a) => (
-                    <option key={a.id} value={a.id} disabled={!a.installed}>
-                      {a.installed ? a.label : `${a.label} (not installed)`}
-                    </option>
-                  ))}
-                </select>
-                {agent && (
+            {!coordinatorFor && (
+              <div className="field">
+                <label className="field-label" htmlFor="new-project">
+                  Project <span className="muted">optional</span>
+                </label>
+                <div className="field-row">
+                  <select
+                    id="new-project"
+                    className="select field-grow"
+                    value={naming ? "new" : project && `in ${project}`}
+                    onChange={(e) => {
+                      if (e.target.value !== "new") return pickProject(e.target.value.slice("in ".length));
+                      setProject("");
+                      setNaming(true);
+                    }}
+                  >
+                    <option value="">No project</option>
+                    {snap.folders.map((f) => (
+                      <option key={f} value={`in ${f}`}>
+                        {f}
+                      </option>
+                    ))}
+                    <option value="new">New project…</option>
+                  </select>
+                  {naming && (
+                    <input
+                      className="input"
+                      aria-label="Name of the new project"
+                      placeholder="Name of the new project"
+                      maxLength={MAX_FOLDER}
+                      autoFocus
+                      value={project}
+                      onChange={(e) => setProject(e.target.value)}
+                      onKeyDown={enterStarts}
+                    />
+                  )}
+                </div>
+                {lead && !lead.asleep && !agent && (
                   <span className="field-hint">
-                    {agent.label} runs in a console here, as in a terminal: you answer what it asks there. Its tile shows Working while its screen moves.
-                    {!agent.takesPrompt && " It starts empty: type the first message in its console."}
+                    {(lead.account?.dir ?? "") === account
+                      ? `“${lead.name}” coordinates this project. The new session tells it when a task is done.`
+                      : `“${lead.name}” coordinates this project, but on another account (${lead.account?.label ?? snap.settings.defaultAccountLabel}). So the two can't send each other messages.`}
                   </span>
                 )}
-              </label>
+              </div>
             )}
 
-            {!agent && snap.otherAccounts.length > 0 && (
-              <label className="field">
-                <span className="field-label">Account</span>
-                <select className="select" value={account} onChange={(e) => pickAccount(e.target.value)}>
-                  <option value="">
-                    {snap.settings.defaultAccountLabel} · {snap.account.email ?? "not signed in"}
-                  </option>
-                  {snap.otherAccounts.map((a) => (
-                    <option key={a.dir} value={a.dir}>
-                      {a.label} · {a.loggedIn ? (a.email ?? "signed in") : "not signed in"}
+            <FolderChoice choices={choices} value={cwd} onPick={pickCwd} onKeyDown={enterStarts} />
+
+            <div className="field-pair">
+              {snap.setup.agents.length > 0 && !coordinatorFor && (
+                <label className="field">
+                  <span className="field-label">Agent</span>
+                  <select className="select" value={tool} onChange={(e) => setTool(e.target.value)}>
+                    <option value="claude">Claude Code</option>
+                    {snap.setup.agents.map((a) => (
+                      <option key={a.id} value={a.id} disabled={!a.installed}>
+                        {a.installed ? a.label : `${a.label} (not installed)`}
+                      </option>
+                    ))}
+                  </select>
+                  {agent && (
+                    <span className="field-hint">
+                      {agent.label} runs in a console here, as in a terminal: you answer what it asks there. Its tile shows Working while its screen moves.
+                      {!agent.takesPrompt && " It starts empty: type the first message in its console."}
+                    </span>
+                  )}
+                </label>
+              )}
+
+              {!agent && snap.otherAccounts.length > 0 && (
+                <label className="field">
+                  <span className="field-label">Account</span>
+                  <select className="select" value={account} onChange={(e) => pickAccount(e.target.value)}>
+                    <option value="">
+                      {snap.settings.defaultAccountLabel} · {snap.account.email ?? "not signed in"}
                     </option>
-                  ))}
-                </select>
-                {chosen && !chosen.loggedIn && <span className="field-hint">Not signed in yet. Claude Code asks you to sign in, in the console here.</span>}
-              </label>
-            )}
+                    {snap.otherAccounts.map((a) => (
+                      <option key={a.dir} value={a.dir}>
+                        {a.label} · {a.loggedIn ? (a.email ?? "signed in") : "not signed in"}
+                      </option>
+                    ))}
+                  </select>
+                  {chosen && !chosen.loggedIn && <span className="field-hint">Not signed in yet. Claude Code asks you to sign in, in the console here.</span>}
+                </label>
+              )}
+            </div>
 
             <div className="field">
               <div className="field-label field-label-row">
