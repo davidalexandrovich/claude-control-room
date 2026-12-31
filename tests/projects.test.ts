@@ -2,7 +2,7 @@
 import { mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Session } from "../shared/types.ts";
 
 const home = mkdtempSync(join(tmpdir(), "cr-home-"));
@@ -60,6 +60,44 @@ describe("projects", () => {
     for (const ok of ["checkout-flake", "fix_1.2"]) expect(hosted.isWorktreeName(ok)).toBe(true);
     for (const bad of ["", "-x", "a b", "../up", "a/b", "x".repeat(61), 7]) expect(hosted.isWorktreeName(bad)).toBe(false);
     expect((await hosted.startSession({ cwd: home, worktree: "a b" })).message).toMatch(/worktree name/);
+  });
+
+  it("lets a session that has work of its own become the coordinator, and keep that work", async () => {
+    const p = await import("../server/projects.ts");
+    // One line and not long, or Claude Code takes it for text you pasted.
+    const told = p.promotion('My "big" folder', "/app/start-thread.sh");
+    expect(told).not.toContain("\n");
+    expect(told.length).toBeLessThan(700);
+    expect(told).toContain(String.raw`/app/start-thread.sh this JSON on stdin: {"thread":"My \"big\" folder","cwd":`);
+    const own = /That work, and what the user told you before, stay as they are/;
+    const handsOver = /You don't do the project's work yourself/;
+    const [usual, promoted] = [p.coordinatorPrompt("Bugs", "/s"), p.coordinatorPrompt("Bugs", "/s", true)];
+    expect([own.test(usual), handsOver.test(usual), own.test(promoted), handsOver.test(promoted)]).toEqual([false, true, true, false]);
+
+    // Its next start, also after a restart of Control Room, still knows that.
+    let f = await import("../server/folders.ts");
+    await f.setFolder("busy", "Shop");
+    await f.setCoordinator("Shop", { sessionId: "busy", cwd: "/repo", account: null, promoted: true });
+    vi.resetModules();
+    f = await import("../server/folders.ts");
+    expect(f.coordinatorOf("Shop")).toEqual({ sessionId: "busy", cwd: "/repo", account: null, promoted: true });
+    const again = await import("../server/projects.ts");
+    expect(again.roleOf("busy")).toEqual({ appendSystemPrompt: again.coordinatorPrompt("Shop", again.THREAD_SCRIPT, true), allowedTools: again.coordinatorTools() });
+    expect(again.roleOf("another")).toEqual({});
+  });
+
+  it("says why a session can't become the coordinator", async () => {
+    const { leadRefusal } = await import("../shared/folders.ts");
+    const s = (more: Partial<Session>) => ({ name: "Cart", folder: "Shop", coordinates: null, terminal: null, served: false, asleep: false, ...more }) as Session;
+    const why = (more: Partial<Session>, others: Session[] = []) => leadRefusal(s(more), others);
+    expect(why({})).toBeNull();
+    expect(why({ folder: null })).toBe("Put it in a folder first.");
+    expect(why({ asleep: true })).toBe("It sleeps. Wake it first.");
+    expect(why({ coordinates: "Shop" })).toBe("It coordinates “Shop” already.");
+    for (const other of [{ terminal: {} as Session["terminal"] }, { served: true }]) expect(why(other)).toMatch(/^Only a Claude Code session/);
+    const lead = s({ name: "Lead", coordinates: "Shop" });
+    expect(why({}, [lead])).toBe("“Lead” is the coordinator of “Shop” already.");
+    expect(why({ folder: "Docs" }, [lead])).toBeNull();
   });
 
   it("writes a thread script that reads Control Room's port each time", async () => {

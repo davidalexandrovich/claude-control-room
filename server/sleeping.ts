@@ -19,6 +19,7 @@ import { memoryPressure } from "./memory.ts";
 import { findTranscript, type Monitor, noteMode } from "./monitor.ts";
 import { saveName } from "./names.ts";
 import { isAlive, run, sleep } from "./proc.ts";
+import { roleOf } from "./projects.ts";
 import { remoteTitle } from "./remote.ts";
 import { readSessionFiles, type SessionFile } from "./session-files.ts";
 import { boxOf, find, freshFile } from "./typing.ts";
@@ -90,7 +91,7 @@ export async function forgetAsleep(f: SessionFile): Promise<void> {
 export const jobKey = (jobId: string) => `job:${jobId}`;
 
 /**
- * Continues a conversation in a console here, as it was: with its model, effort, mode and name. A resumed session
+ * Continues a conversation in a console here, as it was: with its model, effort, mode, name and role. A resumed session
  * would start on your defaults. Claude Code keeps a conversation under the folder it started in, and in its account's
  * config folder, so it continues from both. Without `resume` it has no conversation yet, and starts anew.
  */
@@ -108,7 +109,7 @@ export async function continueHere(
   // Only a name you gave it: any other is Control Room's own idea of what the session does, and that changes.
   const given = s.nameSource === "tab" || s.nameSource === "saved" || s.nameSource === "custom";
   const name = given ? remoteTitle(s.name, s.nameSource) || null : null;
-  const r = await startSession({ cwd: from.cwd, resume: from.resume, account: from.account, name, ...keep });
+  const r = await startSession({ cwd: from.cwd, resume: from.resume, account: from.account, name, ...keep, ...roleOf(s.sessionId) });
   if (!r.ok || !r.name) return r;
   started(r.name);
   const file = await hostedFile(r.name, 15_000);

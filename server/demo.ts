@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { pathToFileURL } from "node:url";
 import { isEffort, isMode, modeName, MODELS } from "../shared/claude.ts";
 import { keyBetween } from "./order.ts";
-import { byFolder, movedFolder } from "../shared/folders.ts";
+import { byFolder, leadRefusal, movedFolder } from "../shared/folders.ts";
 import { cleanFolder } from "./folders.ts";
 import { ideName, isIdeId, openTarget, targetPlace } from "../shared/ides.ts";
 import { withPrompt } from "../shared/prompts.ts";
@@ -132,6 +132,15 @@ export async function startDemo(opts: { port?: number; sessions?: number } = {})
         publish();
         return { ok: true, message: folder ? `Moved to “${folder}”` : `Taken out of “${s.folder}”` };
       }
+      case "coordinate": {
+        const on = (await body<{ on?: unknown }>(req)).on === true;
+        const why = on ? leadRefusal(s, snap.sessions) : s.coordinates ? null : "It is not a coordinator.";
+        if (why) return { ok: false, message: why };
+        const sessions = snap.sessions.map((x) => (x.pid === pid ? { ...x, coordinates: on ? s.folder : null } : x)).sort(byFolder(snap.folders));
+        snap = { ...snap, sessions, coordinated: snap.folders.filter((f) => sessions.some((x) => x.coordinates === f)) };
+        publish();
+        return { ok: true, message: on ? `“${s.name}” coordinates “${s.folder}” now.` : `“${s.name}” is not the coordinator of “${s.coordinates}” any more.` };
+      }
       case "model": {
         const model = (await body<{ model?: unknown }>(req)).model;
         const m = MODELS.find((x) => x.id === model);
@@ -184,7 +193,7 @@ export async function startDemo(opts: { port?: number; sessions?: number } = {})
     }
     if (req.method !== "POST") return send(res, 404, { ok: false, message: "Not found" });
 
-    m = /^\/api\/sessions\/(\d+)\/(approve|reject|answer|focus|ide|close|remote|rename|move|model|effort|mode|place|folder|sleep|wake|dismiss)$/.exec(p);
+    m = /^\/api\/sessions\/(\d+)\/(approve|reject|answer|focus|ide|close|remote|rename|move|model|effort|mode|place|folder|coordinate|sleep|wake|dismiss)$/.exec(p);
     if (m) {
       const out = await sessionAction(Number(m[1]), m[2], req);
       return send(res, out ? 200 : 404, out ?? { ok: false, message: "Unknown action" });

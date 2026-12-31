@@ -16,6 +16,7 @@ import {
   answerQuestion,
   closePlan,
   closeSession,
+  coordinate,
   dismissNeed,
   focusSession,
   moveSession,
@@ -148,6 +149,8 @@ export async function startServer(opts: { port?: number; dev?: boolean; installU
         return placeSession(monitor, pid, await body<{ above?: unknown; below?: unknown }>(req));
       case "folder":
         return folderSession(monitor, pid, (await body<{ folder?: unknown }>(req)).folder ?? null);
+      case "coordinate":
+        return coordinate(monitor, pid, (await body<{ on?: unknown }>(req)).on === true);
       case "sleep":
         return sleepSession(monitor, pid);
       case "wake":
@@ -268,7 +271,7 @@ export async function startServer(opts: { port?: number; dev?: boolean; installU
       if (used) noteUsed(used.sessionId);
       return send(res, 200, { ok, message: ok ? "Sent" : "That console is closed." });
     }
-    m = /^\/api\/sessions\/(\d+)\/(approve|reject|answer|focus|ide|close|remote|rename|move|model|effort|mode|place|folder|sleep|wake|dismiss)$/.exec(p);
+    m = /^\/api\/sessions\/(\d+)\/(approve|reject|answer|focus|ide|close|remote|rename|move|model|effort|mode|place|folder|coordinate|sleep|wake|dismiss)$/.exec(p);
     if (m) {
       const sessionId = monitor.snapshot?.sessions.find((s) => s.pid === Number(m![1]))?.sessionId;
       const out = await sessionAction(Number(m[1]), m[2], req);

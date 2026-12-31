@@ -67,6 +67,21 @@ describe("demo server", () => {
     expect(answer.message).toContain(question.activity.question!.options[0].label);
   });
 
+  it("gives one session of a folder the coordinator's job, and takes it away again", async () => {
+    const before = await snapshot();
+    const lead = before.sessions.find((s) => s.coordinates)!;
+    const other = before.sessions.find((s) => s.folder === lead.folder && s.pid !== lead.pid && !s.asleep && !s.terminal && !s.served)!;
+    const give = async (pid: number, on: boolean) => ((await (await post(`/api/sessions/${pid}/coordinate`, { on })).json()) as { ok: boolean }).ok;
+    expect(await give(other.pid, true)).toBe(false); // the folder has one
+    expect(await give(lead.pid, false)).toBe(true);
+    expect((await snapshot()).coordinated).not.toContain(lead.folder);
+    expect(await give(other.pid, true)).toBe(true);
+    const after = await snapshot();
+    expect(after.coordinated).toContain(lead.folder);
+    expect(after.sessions.filter((s) => s.folder === lead.folder)[0].pid).toBe(other.pid); // it comes first
+    expect([await give(other.pid, false), await give(lead.pid, true)]).toEqual([true, true]);
+  });
+
   it("sends a session to the phone, but not while it asks you something", async () => {
     const before = await snapshot();
     const idle = before.sessions.find((s) => s.activity.kind === "idle" && !s.remoteUrl)!;
