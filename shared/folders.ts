@@ -1,4 +1,5 @@
-// The list order once sessions are in folders, and where a dragged folder goes. The server sorts by it, and so does the demo.
+// The list order once sessions are in folders, and where a dragged folder goes. The server sorts by it, and so does the
+// demo. The app calls a folder a project; server/folders.ts says why the code does not.
 import type { Session } from "./types.ts";
 
 /** By folder, in the order of `folders`, the sessions in none last; in each, its coordinator first, then the biggest sort key. */
@@ -15,7 +16,7 @@ export function byFolder(folders: string[]): (a: Session, b: Session) => number 
 export function leadRefusal(s: Session, sessions: Session[]): string | null {
   if (s.terminal || s.served) return "Only a Claude Code session of your own can be the coordinator.";
   if (s.coordinates) return `It coordinates “${s.coordinates}” already.`;
-  if (!s.folder) return "Put it in a folder first.";
+  if (!s.folder) return "Put it in a project first.";
   const lead = sessions.find((x) => x.coordinates === s.folder);
   if (lead) return `“${lead.name}” is the coordinator of “${s.folder}” already.`;
   return s.asleep ? "It sleeps. Wake it first." : null;

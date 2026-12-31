@@ -13,8 +13,8 @@ import { Since, StateMark } from "./Primitives.tsx";
 import { SessionDetail } from "./SessionDetail.tsx";
 
 /**
- * The rows under each folder, in the folders' order, as the list keeps them; those in none come last. A folder no
- * session is in yet shows too, to drag sessions into; one whose sessions this view leaves out does not.
+ * The rows under each project, which the code calls a folder, in the projects' order; those in none come last. A project
+ * no session is in yet shows too, to drag sessions into; one whose sessions this view leaves out does not.
  */
 function groups(sessions: Session[], folders: string[], all: Session[]): { folder: string | null; rows: { s: Session; i: number }[] }[] {
   const out = [...folders, null].map((folder) => ({ folder, rows: [] as { s: Session; i: number }[] }));
@@ -22,7 +22,7 @@ function groups(sessions: Session[], folders: string[], all: Session[]): { folde
   return out.filter((g) => g.rows.length > 0 || (g.folder !== null && !all.some((s) => s.folder === g.folder)));
 }
 
-/** One session large on the left; every other session as a slim row on the right, under its folder. */
+/** One session large on the left; every other session as a slim row on the right, under its project. */
 export function FocusView({ sessions, empty }: { sessions: Session[]; empty: React.ReactNode }) {
   const selected = useStore((s) => s.selected);
   const all = useStore((s) => s.snapshot?.sessions) ?? sessions;
@@ -37,9 +37,9 @@ export function FocusView({ sessions, empty }: { sessions: Session[]; empty: Rea
   useEffect(() => {
     if (current && current.pid !== selected) setState({ selected: current.pid });
   }, [current?.pid, selected]);
-  // A row dropped among another folder's rows joins that folder.
+  // A row dropped among another project's rows joins that project.
   const dragRef = useDragOrder(sessions, ".focus-row", "y", true);
-  // A header dragged up or down moves its folder.
+  // A header dragged up or down moves its project.
   const folderRef = useFolderDrag(sessions, "y");
   const ref = useCallback(
     (el: HTMLElement | null) => {
@@ -71,7 +71,7 @@ export function FocusView({ sessions, empty }: { sessions: Session[]; empty: Rea
         aria-label="Sessions"
         ref={ref}
         onContextMenu={(e) => {
-          // On the room around the rows: a menu to make a folder.
+          // On the room around the rows: a menu to make a project.
           if ((e.target as HTMLElement).closest(".focus-row, .focus-folder")) return;
           e.preventDefault();
           setState({ newFolderAt: { x: e.clientX, y: e.clientY } });

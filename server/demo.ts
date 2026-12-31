@@ -126,7 +126,7 @@ export async function startDemo(opts: { port?: number; sessions?: number } = {})
       case "folder": {
         const raw = (await body<{ folder?: unknown }>(req)).folder ?? null;
         const folder = raw === null ? null : cleanFolder(raw);
-        if (raw !== null && !folder) return { ok: false, message: "Type a folder name first." };
+        if (raw !== null && !folder) return { ok: false, message: "Type a project name first." };
         const folders = folder && !snap.folders.includes(folder) ? [...snap.folders, folder] : snap.folders;
         snap = { ...snap, folders, sessions: snap.sessions.map((x) => (x.pid === pid ? { ...x, folder } : x)).sort(byFolder(folders)) };
         publish();
@@ -207,8 +207,11 @@ export async function startDemo(opts: { port?: number; sessions?: number } = {})
         return send(res, 200, snap.update);
       case "/api/update/run":
         return send(res, 200, { ok: false, message: "In the app, this pulls the new commits, builds Control Room again and restarts it." });
-      case "/api/sessions/new":
-        return send(res, 200, { ok: false, message: "In the app, this starts Claude Code in the folder you pick, with a console here." });
+      case "/api/sessions/new": {
+        const { folder } = await body<{ folder?: unknown }>(req);
+        const into = typeof folder === "string" ? `, in your project “${folder}”` : "";
+        return send(res, 200, { ok: false, message: `In the app, this starts Claude Code in the folder you pick${into}, with a console here.` });
+      }
       case "/api/connections/new": {
         const b = await body<{ cwd?: unknown; account?: unknown; worktrees?: unknown; folder?: unknown }>(req);
         const cwd = typeof b.cwd === "string" ? b.cwd.trim().replace(/\/+$/, "") : "";
@@ -261,7 +264,7 @@ export async function startDemo(opts: { port?: number; sessions?: number } = {})
         return send(res, 200, { ok: true, message: "Reading today's AI news. It takes a few minutes." });
       case "/api/folders/new": {
         const name = cleanFolder((await body<{ name?: unknown }>(req)).name);
-        if (!name) return send(res, 200, { ok: false, message: "Type a folder name first." });
+        if (!name) return send(res, 200, { ok: false, message: "Type a project name first." });
         if (snap.folders.includes(name)) return send(res, 200, { ok: false, message: `There is a “${name}” already.` });
         snap = { ...snap, folders: [...snap.folders, name] };
         publish();
@@ -270,12 +273,12 @@ export async function startDemo(opts: { port?: number; sessions?: number } = {})
       case "/api/folders": {
         const b = await body<{ name?: unknown; rename?: unknown; remove?: unknown; shift?: unknown; before?: unknown }>(req);
         const name = typeof b.name === "string" && snap.folders.includes(b.name) ? b.name : null;
-        if (!name) return send(res, 200, { ok: false, message: "That folder is gone." });
+        if (!name) return send(res, 200, { ok: false, message: "That project is gone." });
         let folders = snap.folders;
         let to: string | null = name;
         if (b.rename !== undefined) {
           to = cleanFolder(b.rename);
-          if (!to) return send(res, 200, { ok: false, message: "Type a folder name first." });
+          if (!to) return send(res, 200, { ok: false, message: "Type a project name first." });
           folders = folders.includes(to) ? folders.filter((f) => f !== name) : folders.map((f) => (f === name ? to! : f));
         } else if (b.remove === true) {
           [folders, to] = [folders.filter((f) => f !== name), null];
@@ -289,8 +292,10 @@ export async function startDemo(opts: { port?: number; sessions?: number } = {})
         } else if (b.before === null || typeof b.before === "string") {
           folders = movedFolder(folders, name, b.before);
         }
-        const moved = snap.sessions.map((x) => (x.folder === name ? { ...x, folder: to } : x));
-        snap = { ...snap, folders, sessions: moved.sort(byFolder(folders)) };
+        // Its coordinator goes along, unless it joins a project that has one.
+        const lead = to !== name && snap.sessions.some((x) => x.coordinates === to) ? null : to;
+        const moved = snap.sessions.map((x) => ({ ...x, folder: x.folder === name ? to : x.folder, coordinates: x.coordinates === name ? lead : x.coordinates }));
+        snap = { ...snap, folders, coordinated: folders.filter((f) => moved.some((x) => x.coordinates === f)), sessions: moved.sort(byFolder(folders)) };
         publish();
         return send(res, 200, { ok: true, message: "Done" });
       }

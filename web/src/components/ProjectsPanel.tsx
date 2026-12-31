@@ -29,7 +29,7 @@ export function ProjectsButton({ snap }: { snap: Snapshot }) {
   return (
     <button type="button" className={`news-btn ${asks ? "is-asking" : ""}`} data-tip={tip} data-tip-side="bottom" onClick={() => setState({ panel: "projects" })}>
       <Globe size={12} />
-      Projects
+      claude.ai projects
       {on.length > 0 && <span className="projects-count">{on.length}</span>}
     </button>
   );
@@ -109,7 +109,7 @@ function ConnectionRow({ c, sessions }: { c: Connection; sessions: Session[] }) 
       <p className="link-facts">
         <span className="mono">{c.cwd}</span>
         {c.worktrees && " · a worktree for each session"}
-        {c.folder && ` · sessions go in “${c.folder}”`}
+        {c.folder && ` · its sessions go in “${c.folder}”`}
         {c.memoryMb !== null && ` · uses ${gigabytes(c.memoryMb)}`}
       </p>
       {c.state === "stopped" && c.detail && <p className="link-why">{c.detail}</p>}
@@ -153,7 +153,7 @@ function ConnectionRow({ c, sessions }: { c: Connection; sessions: Session[] }) 
 }
 
 function ConnectForm({ snap }: { snap: Snapshot }) {
-  // Opened from a folder's menu, the sessions go in that folder. Read once; it is cleared when the panel closes.
+  // Opened from the menu of a project here, the sessions go in that one. Read once; it is cleared when the panel closes.
   const opener = useMemo(() => getState().projectsFor, []);
   const home = (s: Session) => s.git?.mainRoot ?? s.cwd;
   const connected = snap.connections.map((c) => c.cwd);
@@ -195,9 +195,9 @@ function ConnectForm({ snap }: { snap: Snapshot }) {
           )}
           {snap.folders.length > 0 && (
             <label className="field">
-              <span className="field-label">Show its sessions in</span>
+              <span className="field-label">Its sessions go in, here</span>
               <select className="select" value={folder} onChange={(e) => setFolder(e.target.value)}>
-                <option value="">No folder</option>
+                <option value="">No project</option>
                 {snap.folders.map((f) => (
                   <option key={f} value={f}>
                     {f}
@@ -252,10 +252,13 @@ export function ProjectsPanel({ snap }: { snap: Snapshot }) {
             <h2 id="projects-title">
               <Globe size={17} /> Projects on claude.ai
             </h2>
-            <p className="dialog-sub">In a project, Claude plans the work and gives each task to a thread. Connect a folder, and its threads can run on this Mac. They show here with your other sessions.</p>
+            <p className="dialog-sub">
+              There, Claude plans the work and gives each task to a thread. Connect a folder, and the threads can run on this Mac. They show here with your other sessions. The projects you
+              sort your sessions into are Control Room's own, and don't show on claude.ai.
+            </p>
           </div>
           <button type="button" className="btn btn-ghost btn-sm" onClick={() => open(PROJECTS)}>
-            Open Projects <ArrowUpRight size={13} />
+            Open claude.ai <ArrowUpRight size={13} />
           </button>
           <button type="button" className="icon-btn" aria-label="Close" onClick={close}>
             <X size={16} />

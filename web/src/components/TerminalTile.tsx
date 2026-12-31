@@ -6,12 +6,12 @@ import { memo } from "react";
 import type { Session } from "../../../shared/types.ts";
 import { popoutSession } from "../lib/native.ts";
 import { closeName, openMenu, setState, toggleMark, useStore } from "../store.ts";
-import { FolderChip } from "./Folders.tsx";
+import { ProjectLabel } from "./Folders.tsx";
 import { MarkKey } from "./Marks.tsx";
 import { NameEditor, RenameButton } from "./Monitor.tsx";
 import { IconButton, Since, StatusOrb } from "./Primitives.tsx";
 
-export const TerminalTile = memo(function TerminalTile({ s, index, selected, first }: { s: Session; index: number; selected: boolean; first: boolean }) {
+export const TerminalTile = memo(function TerminalTile({ s, index, selected }: { s: Session; index: number; selected: boolean }) {
   const renaming = useStore((st) => st.renaming === s.pid && st.drawer !== s.pid);
   const menuOn = useStore((st) => st.menu?.pid === s.pid);
   const marked = useStore((st) => st.marked.includes(s.pid));
@@ -31,6 +31,7 @@ export const TerminalTile = memo(function TerminalTile({ s, index, selected, fir
       draggable
     >
       <div className="mon-screen" aria-hidden />
+      <ProjectLabel s={s} look="card" />
       <header className="mon-head">
         <MarkKey s={s} label={String(index + 1)} tip={index < 9 ? `Press ${index + 1} or ⌘${index + 1} to select` : undefined} />
         {s.agent ? <Bot size={15} className="term-mark" aria-label={s.agent.label} /> : <SquareTerminal size={15} className="term-mark" aria-label="Terminal" />}
@@ -51,7 +52,6 @@ export const TerminalTile = memo(function TerminalTile({ s, index, selected, fir
       </div>
 
       <footer className="mon-foot">
-        {first && s.folder && <FolderChip name={s.folder} />}
         <StatusOrb kind={s.activity.kind} size={9} />
         <span className="foot-item">{s.activity.label}</span>
         <span className="foot-dot">

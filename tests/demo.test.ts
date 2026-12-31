@@ -79,6 +79,12 @@ describe("demo server", () => {
     const after = await snapshot();
     expect(after.coordinated).toContain(lead.folder);
     expect(after.sessions.filter((s) => s.folder === lead.folder)[0].pid).toBe(other.pid); // it comes first
+    // Its project gets another name, and it is still the coordinator.
+    await post("/api/folders", { name: lead.folder, rename: "Bug hunt" });
+    const renamed = await snapshot();
+    expect(renamed.coordinated).toEqual(["Bug hunt"]);
+    expect(renamed.sessions.find((s) => s.pid === other.pid)).toMatchObject({ folder: "Bug hunt", coordinates: "Bug hunt" });
+    await post("/api/folders", { name: "Bug hunt", rename: lead.folder });
     expect([await give(other.pid, false), await give(lead.pid, true)]).toEqual([true, true]);
   });
 

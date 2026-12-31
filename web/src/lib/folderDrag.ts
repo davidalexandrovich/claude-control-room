@@ -1,5 +1,6 @@
-// Drag a folder to another place among the folders: its header in Focus, up or down; on the wall, the chip on its
-// first card, left or right. As with a card's drag (dragOrder.ts), the marks for "it goes here" live on data attributes.
+// Drag a project, a folder in the code, to another place among them: its header in Focus, up or down; on the wall, the
+// label on any of its cards, left or right. As with a card's drag (dragOrder.ts), the marks for "it goes here" live on
+// data attributes.
 import { useCallback, useRef } from "react";
 import { movedFolder, wallDrop } from "../../../shared/folders.ts";
 import type { Session } from "../../../shared/types.ts";
@@ -8,7 +9,7 @@ import { nearest } from "./dragOrder.ts";
 
 type Side = "before" | "after";
 
-/** A ref for the element that holds the folders' handles (`[data-folder-drag]`): headers on "y", cards' chips on "x". */
+/** A ref for the element that holds the folders' handles (`[data-folder-drag]`): headers on "y", cards' labels on "x". */
 export function useFolderDrag(sessions: Session[], axis: "x" | "y"): (el: HTMLElement | null) => void {
   const list = useRef(sessions);
   list.current = sessions;

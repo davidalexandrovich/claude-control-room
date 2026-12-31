@@ -25,7 +25,7 @@ export const KEYS = {
   pr: { keys: ["P"], label: "Open its PR" },
   close: { keys: ["X"], label: "Close it…" },
   back: { keys: ["Esc"], label: "Close a menu, a panel, the details or a full console, or clear the marks" },
-  mark: { keys: ["⌘-click"], label: "Mark it, to close several at once. A click on its number box does too" },
+  mark: { keys: ["⌘-click"], label: "Mark it, to close several at once or put them in a project. A click on its number box does too" },
   ide: { keys: ["⌘O"], label: "Open its folder in your IDE" },
   popout: { keys: ["⇧F4"], label: "Pop it out to its own window" },
   remote: { keys: ["C"], label: "Continue it on your phone" },

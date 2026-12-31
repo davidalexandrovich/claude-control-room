@@ -2,7 +2,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { type PointerEvent as ReactPointerEvent, useEffect } from "react";
 import type { Session } from "../../shared/types.ts";
 import { CloseDialog } from "./components/CloseDialog.tsx";
-import { FolderMenu, NewFolderMenu } from "./components/Folders.tsx";
+import { FolderMenu, FolderPick, NewFolderMenu } from "./components/Folders.tsx";
 import { CloseMarkedDialog } from "./components/Marks.tsx";
 import { SessionMenu } from "./components/SessionMenu.tsx";
 import { NewSessionDialog } from "./components/NewSessionDialog.tsx";
@@ -134,6 +134,8 @@ function useKeyboard(visible: Session[]) {
       if (e.defaultPrevented) return;
       const st = getState();
       if (st.menu) return menuKey(e, st);
+      // A project's menu keeps the keys: Enter picks the item the arrows reached.
+      if (st.folderMenu || st.folderPick || st.newFolderAt) return;
       const target = e.target as HTMLElement;
       const cmd = commandOf(e);
       // In a text box, ⌘↑ and ⌘↓ move its cursor, as always. The console's hidden box is not one of those.
@@ -226,6 +228,7 @@ function SessionWindow() {
       <TopBar snap={snap} />
       <SessionDetail s={s} variant="popout" />
       {closing === s.pid && <CloseDialog s={s} />}
+      <FolderPick />
       <Toasts />
     </div>
   );
@@ -267,6 +270,7 @@ export function App() {
       {panel === "projects" && <ProjectsPanel snap={snap} />}
       <SessionMenu />
       <FolderMenu />
+      <FolderPick />
       <NewFolderMenu />
       <Toasts />
     </div>

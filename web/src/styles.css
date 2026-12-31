@@ -215,13 +215,13 @@ p {
   white-space: nowrap;
 }
 /* In a smaller window the words of the top bar's buttons go, but a screen reader still says them. Icons, counts and tips stay. */
-@media (max-width: 1380px) {
+@media (max-width: 1430px) {
   .topbar .pill-toggle > span:not(.pill-state) {
     position: absolute;
     clip-path: inset(50%);
   }
 }
-@media (max-width: 1180px) {
+@media (max-width: 1240px) {
   .topbar,
   .brand {
     gap: 8px;
@@ -290,7 +290,7 @@ p {
   pointer-events: none;
   animation: tip-in 0.14s ease 0.4s both;
 }
-[data-tip-side="bottom"]:hover::after {
+[data-tip][data-tip-side="bottom"]:hover::after {
   bottom: auto;
   top: calc(100% + 8px);
 }
@@ -1092,7 +1092,8 @@ p {
   display: grid;
   gap: 14px;
   min-height: 100%;
-  padding: 3px;
+  /* As EDGE in Wall.tsx: a tile's project sits on its top edge, over this room and the gap. */
+  padding: 11px 3px 3px;
 }
 .wall.is-fit .wall-grid {
   height: 100%;
@@ -1981,7 +1982,9 @@ button.chip:hover {
   inset: 0;
   z-index: 40;
   display: grid;
-  place-items: center;
+  /* A dialog taller than the window scrolls, from its top on. */
+  place-items: safe center;
+  overflow-y: auto;
   padding: 20px;
   background: rgba(3, 5, 9, 0.6);
   backdrop-filter: blur(6px);
@@ -3009,6 +3012,13 @@ html.is-menubar body::before {
 .new-session {
   width: min(620px, 100%);
 }
+/* In a low window the message starts smaller, so that Start stays in view. */
+@media (max-height: 700px) {
+  .new-session .textarea {
+    flex: none;
+    height: 57px;
+  }
+}
 .new-session.is-waiting {
   width: min(1000px, 100%);
 }
@@ -3378,9 +3388,9 @@ body.is-resizing .drawer {
   bottom: 2px;
 }
 
-/* Dragging a folder: its header in Focus, its chip on the wall. The line shows on a header, a row or a card. */
+/* Dragging a project: its header in Focus, its label on the wall. The line shows on a header, a row or a card. */
 .focus-folder[data-dragging],
-.chip-folder[data-dragging] {
+.mon-project[data-dragging] {
   opacity: 0.35;
 }
 .focus-folder {
@@ -3407,7 +3417,7 @@ body.is-resizing .drawer {
 .focus-folder[data-drop="after"]::after {
   bottom: -3px;
 }
-/* A session's row over a folder's header: it goes into that folder. */
+/* A session's row over a project's header: it goes into that project. */
 .focus-folder[data-drop="into"] {
   background: rgba(122, 162, 255, 0.14);
   box-shadow: inset 0 0 0 1px var(--idle, #7aa2ff);
@@ -3417,19 +3427,81 @@ body.is-resizing .drawer {
   width: 100%;
   margin: 0;
 }
-.chip-folder {
+
+/* The project of a session (ProjectLabel): on the top edge of its card, where it takes no room, so a card of any size
+   shows it. In the details it is a chip. */
+.mon-project {
+  position: absolute;
+  z-index: 3;
+  top: -10px;
+  left: 13px;
+  max-width: calc(100% - 26px);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 19px;
+  padding: 0 8px;
+  border: 1px solid var(--line-2);
+  border-radius: 7px;
+  background: #1a202c;
   color: var(--text);
-  cursor: grab;
+  font: 600 11px/1.3 var(--font);
+  white-space: nowrap;
+  cursor: pointer;
 }
-.chip-folder:hover,
-.chip-folder.has-menu {
-  background: rgba(255, 255, 255, 0.09);
+.mon-project svg {
+  flex: none;
+  color: var(--text-2);
+}
+.mon-project:hover,
+.mon-project.has-menu,
+button.chip-project:hover,
+.chip-project.has-menu {
+  border-color: rgba(122, 162, 255, 0.6);
+}
+.mon-project.has-menu::after,
+.chip-project.has-menu::after {
+  display: none;
+}
+.mon-project.is-none {
+  border-color: var(--line);
+  background: var(--bg-raised);
+}
+.mon-project.is-none:not(:hover, .has-menu),
+.mon-project.is-none:not(:hover, .has-menu) svg {
+  color: var(--text-3);
+}
+/* Near the window's left edge a tip in the middle of the label would be cut. */
+.mon-project[data-tip]:hover::after {
+  left: 0;
+  max-width: 250px;
+  transform: none;
+  white-space: normal;
+}
+.project-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.project-role {
+  flex: none;
+  color: var(--text-2);
+  font-weight: 500;
+}
+.project-role.is-other {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chip-project {
+  color: var(--text);
+}
+.chip-project.is-none {
+  color: var(--text-3);
 }
 .chip-asleep:hover:not(:disabled),
 .chip-served:hover {
-  color: var(--text);
-}
-.chip-coordinator {
   color: var(--text);
 }
 
@@ -4392,7 +4464,7 @@ body.is-resizing .drawer {
   flex: 0 0 150px;
 }
 
-/* ---------- folders in the side list ---------- */
+/* ---------- projects in the side list ---------- */
 .focus-folder {
   display: flex;
   align-items: center;
@@ -4443,15 +4515,6 @@ body.is-resizing .drawer {
   color: var(--approval);
   font-weight: 600;
 }
-.focus-folder.is-renaming {
-  cursor: default;
-}
-.focus-folder-input.name-input {
-  flex: 1;
-  margin: 0;
-  padding: 2px 6px;
-  font: 600 12px/1.2 var(--font);
-}
 .focus-rule {
   flex: none;
   height: 1px;
@@ -4463,6 +4526,10 @@ body.is-resizing .drawer {
 }
 .folder-menu-note {
   padding-left: 37px;
+}
+.folder-picks {
+  max-height: 45vh;
+  overflow-y: auto;
 }
 .ctx-pill-new {
   display: inline-flex;
@@ -4505,6 +4572,14 @@ body.is-resizing .drawer {
 .mark-count {
   font: 650 15px/1 var(--display);
   margin-right: 4px;
+}
+/* It takes the title's place. In a smaller window it is no wider than that, or the row would wrap and the cards would
+   move under your next click. Close still says how many are marked. */
+@media (max-width: 1511px) {
+  .mark-count,
+  .mark-bar .btn-ghost svg {
+    display: none;
+  }
 }
 .mark-list {
   list-style: none;

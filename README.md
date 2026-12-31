@@ -42,7 +42,8 @@ No more searching through terminal tabs.
 - 🏷️ **The same names as your VS Code tabs.** A tile shows the name of its terminal tab. Rename a session here, and its tab gets the new name too.
 - 🗣️ **Plain-English summaries.** Each session says what it works on in one short sentence. Anyone on the team can read it.
 - 🔀 **Git and GitHub on every tile:** branch, changes, pull request, checks and review.
-- 🧭 **Run a folder as a project.** A coordinator session splits the work into tasks and starts a session for each, on a branch of its own. The sessions report back to it.
+- 🗂️ **Your sessions, sorted into projects.** Pick a project when you start a session, or put a running one in it. Every tile shows its project.
+- 🧭 **A coordinator for a project.** One session splits the work into tasks and starts a session for each, on a branch of its own. The sessions report back to it.
 - 🌐 **Projects on claude.ai work on your Mac.** Connect a folder once. Threads of your projects can then run in it, and they show here with your other sessions.
 - 📊 **Your Claude usage:** the 5-hour and weekly limits, with their reset times.
 - 🖥️ **Made for many screens.** Put a wall of sessions on any display, or pop one session out to its own window.
@@ -88,52 +89,60 @@ You can arrange its cards the way you like:
 - **Minimize all of them:** click **^** in the top bar. The cards fold into one slim row of chips, so the wall, and the console in Focus, get the room. Click it again to bring back the cards you had open.
 
 Your arrangement is kept on this Mac.
-Below it, each session is a tile, like a monitor on a wall. Every tile has three parts:
+Below it, each session is a tile, like a monitor on a wall. The label on its top edge says which [project](#projects) it is in. Every tile has three parts:
 
 - **Top:** the name, the **rc** button, the task in plain English, and chips for the PR, the story and the branch.
 - **Middle:** the status, big and clear, with buttons when the session needs you.
 - **Bottom:** model · effort · repository, and a ring that shows how full the context window is.
 
-The session you used last comes first, in its [folder](#folders): the one you last sent a message, from any terminal, or typed to, answered or changed here.
+The session you used last comes first, in its [project](#projects): the one you last sent a message, from any terminal, or typed to, answered or changed here.
 Claude's own work does not move a tile, so the wall holds still while sessions run.
 Drag a tile anywhere to put it there. It stays there until you use that session again.
 
 Right-click a tile, or a row in Focus, for everything you can do to that session without opening it:
 answer it, open its console, rename it, change its model, effort and mode with one click each,
-put it in a folder, send it to your phone, open its PR, put it first or last, copy its resume command, or close it.
+put it in a project, send it to your phone, open its PR, put it first or last, copy its resume command, or close it.
 
-### Folders
+### Projects
 
-Sort sessions into folders of your own, such as "Code reviews" or "Troubleshoot".
-Right-click a session and click a folder in its **Folder** row, or **+ New** to make one.
-Or, in Focus, right-click the empty space in the list, type a name and press `Enter`: the new folder shows, empty, to drag sessions into.
-A session stays in its folder after a restart.
+Put sessions that belong together in a project, such as "Checkout" or "Code reviews".
+The label on the top edge of every tile says which project its session is in, at every tile size.
 
-- **In Focus:** each folder has a header over its sessions. Sessions in no folder come last. Click a header to fold it.
-  A folded folder still shows a dot when one of its sessions needs you.
-- **Drag a row** among another folder's rows, or onto its header, to move it there.
-- **Drag a header** up or down to move the whole folder.
-- **Right-click a header** to rename the folder, move it up or down, or remove it. Removing a folder keeps its sessions.
-- **On the wall:** the tiles keep each folder together. The first tile of each folder shows its name.
-  Drag that name left or right to move the whole folder, or right-click it for the folder's menu.
+- **For a new session:** pick a project in **New session**, or choose **New project…** there and type a name.
+- **For a session that runs:** click its label, and pick another project, a new one or none. The same label is in its details. Its right-click menu has a **Project** row too.
+- **For several at once:** click the number on each tile to mark it, then click **Project…** above the tiles.
 
-#### Run a folder as a project
+This only sorts the session. Its work goes on, and it stays in its project after a restart.
 
-Right-click a folder and click **Start coordinator…**. Pick the repo and say what the project is.
-The coordinator splits the work into tasks. For each task it starts a session in the folder, on a git worktree and branch of its own.
+- **On the wall,** the tiles of a project stay together. Drag a label left or right to move the whole project.
+- **In Focus,** each project has a header over its sessions, and sessions in no project come last. Click a header to fold it. A folded project still shows a dot when one of its sessions needs you.
+  Drag a header up or down to move the project. Drag a session among the rows of another project, or onto its header, to move it there.
+  To make an empty project, right-click the empty space in the list, type a name and press `Enter`.
+- **Right-click a label or a header** to start a session in that project, rename it, move it or remove it. When you remove a project, its sessions stay.
+
+These projects are Control Room's own, and don't show on claude.ai. A session you start yourself can't join [a project on claude.ai](#projects-on-claudeai): Claude Code has no way to do that.
+
+#### A coordinator for a project
+
+Right-click a project and click **Start coordinator…**. Pick the repo and say what the project is.
+The coordinator splits the work into tasks. For each task it starts a session in the project, on a git worktree and branch of its own.
 It does not ask you before it starts a session. You still approve each session's own tools, as usual.
 Each session messages the coordinator when it finishes, gets stuck or needs a decision. The coordinator steers them the same way.
-Its tile shows **Coordinator** and comes first in its folder.
-When it has stopped, **Restart coordinator** in the folder's menu continues the same conversation.
+Its label says **Coordinator**, and it comes first in its project.
+When it has stopped, **Restart coordinator** in the project's menu continues the same conversation.
 
-**You can also give the job to a session you have.** Right-click a session in the folder, and click **Make it the coordinator**.
-It keeps its own work, and it can start sessions in the folder too. Control Room types one message in its console that says how.
-**No longer the coordinator** in the same menu takes the job away again. The sessions of the folder stay.
+**A session you start in the project yourself** knows the coordinator too, and tells it when a task is done.
+Both must be on the same Claude account, because Claude Code sends no messages between accounts. **New session** says so when they are not.
+A session you put in the project later is not told about the coordinator.
+
+**You can also give the job to a session you have.** Right-click a session in the project, and click **Make it the coordinator**.
+It keeps its own work, and it can start sessions in the project too. Control Room types one message in its console that says how.
+**No longer the coordinator** in the same menu takes the job away again. The sessions of the project stay.
 
 ### Projects on claude.ai
 
 A [project on claude.ai](https://code.claude.com/docs/en/claude-projects) is one conversation where Claude plans the work and gives each task to a thread.
-A thread runs in the cloud, or in a folder on your Mac that you connected. Click **Projects** at the top to connect one:
+A thread runs in the cloud, or in a folder on your Mac that you connected. Click **claude.ai projects** at the top to connect one:
 
 1. Pick the folder and the Claude account that has the project, and click **Connect**. If Claude Code asks you something first, its console opens there for your answer.
 2. On claude.ai, open the project. Pick **Work locally** from the **+** menu, and write what you want done.
@@ -142,7 +151,7 @@ A thread runs in the cloud, or in a folder on your Mac that you connected. Click
 The thread shows here like your other sessions, with its status, branch, changes, pull request and memory. Its tile says **claude.ai**.
 When it needs you, it is in **Needs you**, and **Open** takes you to it on claude.ai. You type, approve and answer there.
 
-- **It stays connected.** Control Room keeps `claude remote-control` running in the folder, even while the app is closed. When that stops by itself, the app starts it again, and **Projects** says why it stopped.
+- **It stays connected.** Control Room keeps `claude remote-control` running in the folder, even while the app is closed. When that stops by itself, the app starts it again, and **claude.ai projects** says why it stopped.
 - **Each thread gets a git worktree of its own,** so two threads never change the same files. You can turn that off when you connect the folder.
 - **Threads run in auto mode.** Claude edits files and runs commands without asking you each time. Your own permission rules and hooks still count.
 - **Your phone can start a session there too:** in the Claude app, under **Code**.
@@ -152,7 +161,7 @@ When it needs you, it is in **Needs you**, and **Open** takes you to it on claud
 
 **A project on claude.ai, or a coordinator here?**
 
-| | Coordinator in a folder | Project on claude.ai |
+| | Project here, with a coordinator | Project on claude.ai |
 |---|---|---|
 | Where the sessions run | on this Mac | in the cloud, or on this Mac |
 | Where you type | in their consoles here | on claude.ai, or in the Claude app |
@@ -185,7 +194,7 @@ Right before it presses a key, Control Room checks the session again, so an old 
 
 ### Start and type here
 
-Click **New session** at the top, or press `N`. Pick a folder, add a first message if you like, and press `Enter` or click **Start session**. `Shift+Enter` adds a line to the message.
+Click **New session** at the top, or press `N`. Pick a folder, add a [project](#projects) and a first message if you like, and press `Enter` or click **Start session**. `Shift+Enter` adds a line to the message.
 Claude Code starts in Control Room, and its details open with a live console.
 The console is the session's real terminal: type messages, slash commands, `Esc`, `Ctrl+C`, arrows, and paste, as in any terminal tab.
 `Shift+Enter` starts a new line in your message.
@@ -328,7 +337,7 @@ These sessions never go to sleep by themselves:
 
 - one that still works, waits on a timer, or runs a command in the background;
 - one that is on your phone, or that claude.ai started;
-- a coordinator, and the sessions of its folder;
+- a coordinator, and the sessions of its project;
 - one that wrote with another session in the last 12 hours;
 - one that holds worktree claims, for its first 12 idle hours. It gets its claims back when it wakes, unless another session took them;
 - one whose console is open on your screen, or holds a message you have not sent;
@@ -351,7 +360,7 @@ To watch just one session, pop it out to its own window and drag it to any scree
 
 <img src="docs/images/focus.png" alt="Focus layout: one session large on the left, the other sessions in a list on the right">
 
-**Focus** shows one session large, with the others in a list beside it, under their [folders](#folders). Press `1` to `9` to switch.
+**Focus** shows one session large, with the others in a list beside it, under their [projects](#projects). Press `1` to `9` to switch.
 Drag the edge between them to give the session or the list more room. Double-click that edge for the usual width.
 
 ### AI news, once a day
@@ -463,7 +472,7 @@ Then run **Developer: Restart Extension Host** in VS Code. Your terminals keep r
 
 ### Uninstall
 
-1. In the dashboard, open **Settings → Claude Code → Disconnect**. This puts your old status line back. In **Projects**, disconnect your folders too: they stay connected without the app.
+1. In the dashboard, open **Settings → Claude Code → Disconnect**. This puts your old status line back. In **claude.ai projects**, disconnect your folders too: they stay connected without the app.
 2. Right-click the menu bar icon. Turn off **Open at login**, then choose **Quit**.
 3. Delete `/Applications/Control Room.app`.
 4. Optional: delete `~/.claude-control-room` (settings and small caches) and `~/Library/Application Support/Control Room`.
@@ -478,6 +487,7 @@ Then run **Developer: Restart Extension Host** in VS Code. Your terminals keep r
 | Put the wall on another screen | Click **Wall on…** in the panel, or **Wall on display** in the dashboard. |
 | Watch one session on its own | Click the pop-out button on its tile. |
 | Continue a session on your phone | Click **rc** on its tile, or press `C`. Then open the Claude app and tap **Code**. |
+| Put a session in a project | Click the label on the top edge of its tile. For a new session, pick one under **Project** in **New session**. |
 | Take a session off the **Needs you** list | Click **Doesn't need me** on its tile. It counts again after its next reply. |
 | Free memory | Click **Free up** in the **This Mac** card, or right-click one session and click **Put to sleep**. |
 | Wake a session | Open it, or click **Asleep** on its tile. |
@@ -525,7 +535,7 @@ In a session's right-click menu, the keys act on that session, and `1` – `4` p
 | `A` / `R` | Approve or reject |
 | `P` | Open its pull request |
 | `X` | Close the session |
-| `⌘`-click | Mark it, to close several at once |
+| `⌘`-click | Mark it, to close several at once or put them in a project |
 | `⌘O` | Open its folder in your IDE |
 | `⇧F4` | Pop it out to its own window |
 | `C` | Continue it on your phone |
@@ -572,7 +582,7 @@ Your phone then shows only the messages from that moment on. Which name each ses
 **A message you did not send** stays yours. Before Control Room types a command or an answer, it sets your text aside with Claude Code's own `Ctrl+S`, and brings it back after that.
 A VS Code terminal can't be read from outside. There your text is cleared first. Press `Ctrl+Y` in that session to get it back.
 
-**Projects** runs `claude remote-control` in a tmux session of its own for each folder you connect, named `crp-…`. The sessions that run below that program are the ones claude.ai started.
+**claude.ai projects** runs `claude remote-control` in a tmux session of its own for each folder you connect, named `crp-…`. The sessions that run below that program are the ones claude.ai started.
 Control Room reads its screen to say how the connection is doing. Which folders you connected is in `~/.claude-control-room/connections.json`.
 
 **Sleep** ends the session's process. Claude Code has the conversation on disk already, so nothing is lost.
@@ -611,7 +621,7 @@ The console is a tmux control-mode client: it streams the session's output to th
 - Shortcut tokens stay in `~/.claude-control-room/config.json`. The page only ever sees their last four characters.
 - The only calls that leave your Mac are: GitHub, through your own `gh`; Shortcut, only if you add a token; and your own `claude` command, for your account status and the short summaries.
   A session's summary runs on its own account.
-- **Connect** in **Projects** lets claude.ai start sessions in that folder, with your files, tools and MCP servers. Only your click connects a folder. After you sign in to another Claude account, it stays disconnected until you connect it again.
+- **Connect** in **claude.ai projects** lets claude.ai start sessions in that folder, with your files, tools and MCP servers. Only your click connects a folder. After you sign in to another Claude account, it stays disconnected until you connect it again.
 - After **rc**, Claude Code itself shares that session with your claude.ai account, as `/remote-control` always does. Control Room sends nothing there.
 - The app keeps its own settings and caches in `~/.claude-control-room/`. The only change it makes to Claude Code is the status line and hook in `~/.claude/settings.json`, and in each other account's `settings.json`. You add them with **Connect** and remove them with **Disconnect**.
 - `/model` and `/effort` also save the choice as your default for new sessions. After a change from a tile, Control Room puts your previous `model` and effort defaults back in the session's account's `settings.json`, and touches nothing else there.
@@ -636,7 +646,7 @@ The dashboard needs a way to type into the session's terminal. Install the VS Co
 - *Did not connect:* look at the session. The first time, Claude Code asks you there to confirm Remote Control.
   It also needs a claude.ai login, not an API key. On Team and Enterprise plans, an admin must turn Remote Control on first.
 
-**A folder in Projects is not connected.**
+**A folder in claude.ai projects is not connected.**
 - *Stopped:* the line under it says why. Control Room tries again by itself, and **Try now** does it at once.
 - *Asks you something:* answer it in the console that opens there. The first time, Claude Code asks whether you want Remote Control.
 - *claude.ai shows no Projects:* on Team and Enterprise plans, an Owner first turns on **Cloud sessions**, **Chat and Cowork unified** and **Project coordinator**, in this order, in the organization settings. Remote Control must be on too.

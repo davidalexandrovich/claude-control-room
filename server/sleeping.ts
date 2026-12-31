@@ -12,7 +12,7 @@ import { renewClaims } from "./claims.ts";
 import { settings } from "./config.ts";
 import { isShown, stopConsole } from "./console.ts";
 import { dismiss } from "./dismissed.ts";
-import { setFolder } from "./folders.ts";
+import { carryFolder } from "./folders.ts";
 import { accountByDir, claudeEnv } from "./homes.ts";
 import { hostedName, hostedSessions, startAttach, startSession, tmuxReady } from "./hosted.ts";
 import { memoryPressure } from "./memory.ts";
@@ -110,7 +110,7 @@ export async function continueHere(
   // Only a name you gave it: any other is Control Room's own idea of what the session does, and that changes.
   const given = s.nameSource === "tab" || s.nameSource === "saved" || s.nameSource === "custom";
   const name = from.phone ?? (given ? remoteTitle(s.name, s.nameSource) || null : null);
-  const r = await startSession({ cwd: from.cwd, resume: from.resume, account: from.account, name, phone: from.phone, ...keep, ...roleOf(s.sessionId) });
+  const r = await startSession({ cwd: from.cwd, resume: from.resume, account: from.account, name, phone: from.phone, ...keep, ...(await roleOf(s.sessionId, from.account)) });
   if (!r.ok || !r.name) return r;
   started(r.name);
   const file = await hostedFile(r.name, 15_000);
@@ -122,7 +122,7 @@ export async function continueHere(
   // A VS Code tab's name stays with the tab, so it comes along as a name saved here.
   const renewed = file.sessionId !== s.sessionId;
   if (s.nameSource === "tab" || (s.nameSource === "saved" && renewed)) await saveName(file.sessionId, s.name).catch(() => {});
-  if (s.folder && renewed) await setFolder(file.sessionId, s.folder).catch(() => {});
+  if (renewed) await carryFolder(s.sessionId, file.sessionId).catch(() => {});
   return { ok: true, message: "Started", pid: file.pid, name: r.name, file };
 }
 

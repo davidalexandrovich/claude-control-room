@@ -125,8 +125,8 @@ export interface Session {
   lastActivityAt: number;
   lastUsedAt: number; // when you last sent it a message or did something to it here
   sortKey: number; // the list runs from the biggest down: lastUsedAt, or where you dropped the card
-  folder: string | null; // the folder you put it in, one of Snapshot.folders
-  coordinates: string | null; // the folder it runs as a project's coordinator, else null
+  folder: string | null; // the project it is in, one of Snapshot.folders; in the code a project is a folder
+  coordinates: string | null; // the folder it is the coordinator of, else null
   activity: Activity;
   summary: Summary;
   firstPrompt: string | null;
@@ -283,7 +283,7 @@ export interface Snapshot {
   agentUsage: AgentUsage[]; // the other coding agents that report their limits
   account: Account;
   otherAccounts: OtherAccount[]; // in the order of Settings
-  folders: string[]; // the folders you sort sessions into, in the order the list shows them
+  folders: string[]; // the projects you sort sessions into, in the order the list shows them
   coordinated: string[]; // the folders that have a coordinator, running or stopped: a stopped one can be restarted
   connections: Connection[]; // the folders on this Mac where projects on claude.ai can work
   power: PowerState;
@@ -309,7 +309,7 @@ export interface Connection {
   cwd: string;
   account: AccountRef | null; // null for the usual one
   worktrees: boolean; // each session gets a git worktree of its own
-  folder: string | null; // the folder here that its sessions go in, one of Snapshot.folders
+  folder: string | null; // the project in Control Room that its sessions go in, one of Snapshot.folders
   state: ConnectionState;
   since: number;
   detail: string | null; // why it stopped, in its own words

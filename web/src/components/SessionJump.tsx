@@ -7,7 +7,7 @@ import { isShell, setState, useStore } from "../store.ts";
 import { StateMark } from "./Primitives.tsx";
 
 function words(s: Session): string {
-  return [s.name, s.repoName, s.git?.branch, s.account?.label, s.summary.headline].filter(Boolean).join(" ").toLowerCase();
+  return [s.name, s.folder, s.repoName, s.git?.branch, s.account?.label, s.summary.headline].filter(Boolean).join(" ").toLowerCase();
 }
 
 export function SessionJump() {
@@ -42,7 +42,7 @@ export function SessionJump() {
         <input
           className="input jump-input"
           autoFocus
-          placeholder="Go to a session: part of its name, repo or branch"
+          placeholder="Go to a session: part of its name, project, repo or branch"
           aria-label="Session to go to"
           value={query}
           onChange={(e) => {
@@ -77,7 +77,7 @@ export function SessionJump() {
               <span className="jump-name">{s.name}</span>
               <span className="jump-sub">
                 {s.account && <span className="focus-row-account">{s.account.label} · </span>}
-                {s.activity.label} · {s.repoName}
+                {s.activity.label} · {s.folder ?? s.repoName}
               </span>
             </button>
           ))}

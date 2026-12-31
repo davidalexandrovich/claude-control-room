@@ -45,7 +45,7 @@ export function useDragOrder(sessions: Session[], item: string, axis: "x" | "y",
     };
 
     const start = (e: DragEvent) => {
-      // A folder's chip on a card moves the folder (folderDrag.ts), not the card.
+      // The label with its folder moves the whole folder (folderDrag.ts), not the card.
       if ((e.target as HTMLElement).closest("[data-folder-drag]")) return;
       const card = (e.target as HTMLElement).closest<HTMLElement>(item);
       if (!card || !el.contains(card) || !e.dataTransfer) return;

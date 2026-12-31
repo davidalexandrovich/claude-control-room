@@ -28,7 +28,7 @@ interface Saved {
   account: string | null; // the config folder of another account; null for the usual one
   email: string | null; // who was signed in there when you connected the folder
   worktrees: boolean; // each session gets a git worktree of its own
-  folder: string | null; // the folder here that its sessions go in
+  folder: string | null; // the project in Control Room that its sessions go in: a folder in the code (folders.ts)
   on: boolean;
   at: number; // when you connected it first, for the order of the list
 }
@@ -267,12 +267,12 @@ export async function changeConnection(monitor: Monitor, b: { id?: unknown; on?:
   return r;
 }
 
-/** A folder here got another name, or went (null): its connections follow. */
+/** A project here got another name, or went (null): its connections follow. */
 export async function connectionsFollow(from: string, to: string | null): Promise<void> {
   for (const [id, c] of saved.entries()) if (c.folder === from) await saved.set(id, { ...c, folder: to });
 }
 
-/** The folder here that the sessions of this connection go in. */
+/** The project here that the sessions of this connection go in. */
 export function folderOfConnection(id: string): string | null {
   return saved.get(id)?.folder ?? null;
 }

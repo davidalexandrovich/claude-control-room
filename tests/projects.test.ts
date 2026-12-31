@@ -1,4 +1,5 @@
-// A folder run as a project: its coordinator, kept through renames and /clear, and how coordinator and threads start.
+// Projects, which the code calls folders: a project's coordinator, kept through renames and /clear, what a coordinator
+// and the other sessions of a project are told when they start, and who started a session there.
 import { mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,14 +25,52 @@ describe("projects", () => {
     await f.renameFolder("Bugs", "Bug sweep");
     expect([f.coordinatorOf("Bugs"), f.coordinates("lead2")]).toEqual([null, "Bug sweep"]);
     const saved = JSON.parse(readFileSync(join(home, ".claude-control-room", "folders.json"), "utf8"));
-    expect(saved.coordinators).toEqual({ "Bug sweep": { sessionId: "lead2", cwd: "/repo", account: null } });
+    expect(saved.coordinators).toEqual({ "Bug sweep": { sessionId: "lead2", cwd: "/repo", account: null, formerly: ["Bugs"] } });
+
+    // It was told the first name, and still starts its threads with it.
+    await f.renameFolder("Bug sweep", "Bug hunt");
+    vi.resetModules();
+    const again = await import("../server/folders.ts");
+    expect(["Bugs", "Bug sweep", "Bug hunt", "Docs", "Nowhere"].map(again.folderNamed)).toEqual(["Bug hunt", "Bug hunt", "Bug hunt", "Docs", null]);
+    // A project that has the name now comes first.
+    await again.addFolder("Bugs");
+    expect(again.folderNamed("Bugs")).toBe("Bugs");
+    await again.removeFolder("Bugs");
+    await again.renameFolder("Bug hunt", "Bug sweep");
+    expect(again.coordinatorOf("Bug sweep")?.formerly).toEqual(["Bugs", "Bug hunt"]);
 
     // Joined to a folder with a coordinator of its own, that one stays.
-    await f.setCoordinator("Docs", { sessionId: "other", cwd: "/docs", account: "/acct" });
-    await f.renameFolder("Bug sweep", "Docs");
-    expect(f.coordinatorOf("Docs")?.sessionId).toBe("other");
+    await again.setCoordinator("Docs", { sessionId: "other", cwd: "/docs", account: "/acct" });
+    await again.renameFolder("Bug sweep", "Docs");
+    expect(again.coordinatorOf("Docs")?.sessionId).toBe("other");
+    await again.removeFolder("Docs");
+    expect(again.coordinatorOf("Docs")).toBeNull();
+  });
+
+  it("remembers who started a session in its project, until you move it", async () => {
+    let f = await import("../server/folders.ts");
+    await f.setFolder("mine", "Shop", "you");
+    await f.setFolder("task", "Shop", "coordinator");
+    await f.setFolder("later", "Shop");
+    vi.resetModules();
+    f = await import("../server/folders.ts");
+    const by = (...ids: string[]) => ids.map((id) => f.startedBy(id));
+    expect(by("mine", "task", "later", "unknown")).toEqual(["you", "coordinator", null, null]);
+
+    // It goes on under a new id, as after /clear: that one is in the project the same way. One in a project already stays there.
+    await f.carryFolder("mine", "mine2");
+    await f.setFolder("free", "Docs");
+    await f.carryFolder("task", "free");
+    expect([f.folderOf("mine2"), f.startedBy("mine2"), f.folderOf("free"), f.startedBy("free")]).toEqual(["Shop", "you", "Docs", null]);
+    await f.carryFolder("unknown", "nowhere");
+    expect(f.folderOf("nowhere")).toBeNull();
+
+    await f.renameFolder("Shop", "Store");
+    expect(by("mine", "task")).toEqual(["you", "coordinator"]);
+    await f.setFolder("mine", "Docs");
+    await f.removeFolder("Store");
+    expect(by("mine", "task", "mine2")).toEqual([null, null, null]);
     await f.removeFolder("Docs");
-    expect(f.coordinatorOf("Docs")).toBeNull();
   });
 
   it("lists a coordinator first in its folder", async () => {
@@ -56,6 +95,10 @@ describe("projects", () => {
     const thread = hosted.newSessionArgs("cr-0a1b2c3d", { cwd: "/repo", prompt: "-fix", worktree: "checkout-flake", appendSystemPrompt: p.threadPrompt("Bugs", "storefront-2a") });
     expect(thread.slice(-4)).toEqual(["--worktree", "checkout-flake", "--", "-fix"]);
     expect(p.threadPrompt("Bugs", "storefront-2a")).toContain(`SendMessage (to: "storefront-2a")`);
+    // One you start yourself talks with you, and reports what it finished.
+    const yours = p.memberPrompt("Bugs", "storefront-2a");
+    expect(yours).toContain(`When you finish a task, tell the coordinator with SendMessage (to: "storefront-2a")`);
+    expect(yours).toContain("ask the user when you need a decision");
 
     for (const ok of ["checkout-flake", "fix_1.2"]) expect(hosted.isWorktreeName(ok)).toBe(true);
     for (const bad of ["", "-x", "a b", "../up", "a/b", "x".repeat(61), 7]) expect(hosted.isWorktreeName(bad)).toBe(false);
@@ -82,8 +125,8 @@ describe("projects", () => {
     f = await import("../server/folders.ts");
     expect(f.coordinatorOf("Shop")).toEqual({ sessionId: "busy", cwd: "/repo", account: null, promoted: true });
     const again = await import("../server/projects.ts");
-    expect(again.roleOf("busy")).toEqual({ appendSystemPrompt: again.coordinatorPrompt("Shop", again.THREAD_SCRIPT, true), allowedTools: again.coordinatorTools() });
-    expect(again.roleOf("another")).toEqual({});
+    expect(await again.roleOf("busy", null)).toEqual({ appendSystemPrompt: again.coordinatorPrompt("Shop", again.THREAD_SCRIPT, true), allowedTools: again.coordinatorTools() });
+    expect(await again.roleOf("another", null)).toEqual({});
   });
 
   it("says why a session can't become the coordinator", async () => {
@@ -91,7 +134,7 @@ describe("projects", () => {
     const s = (more: Partial<Session>) => ({ name: "Cart", folder: "Shop", coordinates: null, terminal: null, served: false, asleep: false, ...more }) as Session;
     const why = (more: Partial<Session>, others: Session[] = []) => leadRefusal(s(more), others);
     expect(why({})).toBeNull();
-    expect(why({ folder: null })).toBe("Put it in a folder first.");
+    expect(why({ folder: null })).toBe("Put it in a project first.");
     expect(why({ asleep: true })).toBe("It sleeps. Wake it first.");
     expect(why({ coordinates: "Shop" })).toBe("It coordinates “Shop” already.");
     for (const other of [{ terminal: {} as Session["terminal"] }, { served: true }]) expect(why(other)).toMatch(/^Only a Claude Code session/);
