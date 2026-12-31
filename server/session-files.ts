@@ -79,7 +79,7 @@ async function readHomeSessions(home: Home): Promise<SessionFile[]> {
 /**
  * Pure: a session file's content, or null when it is cut off. Two writes at once can leave a file with more behind its
  * end. Claude Code can't read such a file either, so it never updates it again: the session goes on, but the status in
- * its file is an old one. It is marked as broken, and the conversation tells the status instead.
+ * its file is an old one. It is marked as broken, without that status: the conversation and the screen tell it instead.
  */
 export function parseSessionFile(text: string, account: AccountRef | null): SessionFile | null {
   let d: Record<string, any>;
@@ -108,8 +108,8 @@ export function parseSessionFile(text: string, account: AccountRef | null): Sess
     entrypoint: String(d.entrypoint ?? ""),
     name: d.name ?? null,
     nameSource: d.nameSource ?? null,
-    status: d.status ?? null,
-    waitingFor: d.waitingFor ?? null,
+    status: broken ? null : (d.status ?? null),
+    waitingFor: broken ? null : (d.waitingFor ?? null),
     updatedAt: time(d.updatedAt),
     statusUpdatedAt: time(d.statusUpdatedAt),
     tmux: text_(d.tmux),

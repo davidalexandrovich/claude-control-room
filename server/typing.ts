@@ -5,6 +5,7 @@ import type { Monitor } from "./monitor.ts";
 import { run, sleep } from "./proc.ts";
 import { CLEAR_DRAFT, remoteRefusal } from "./remote.ts";
 import { readSessionFiles, type SessionFile } from "./session-files.ts";
+import { readPermission } from "./statusline.ts";
 import { sendText } from "./vscode.ts";
 
 export const KEYS = { enter: "\r", escape: "\u001b" } as const;
@@ -15,7 +16,22 @@ export function find(monitor: Monitor, pid: number): Session | null {
 
 /** What the session's file says right now. The snapshot can be a second old, and a key must never land in a newer prompt. */
 export async function freshFile(pid: number): Promise<SessionFile | null> {
-  return (await readSessionFiles()).find((x) => x.pid === pid) ?? null;
+  const f = (await readSessionFiles()).find((x) => x.pid === pid) ?? null;
+  return f?.broken ? withPrompt(f) : f;
+}
+
+const CHOICE = /❯\s*\d+\. /; // an open question or prompt that has the keyboard marks one of its choices, as "❯ 1. Yes"
+
+/**
+ * A damaged file can't say that the session waits for you. Its screen shows whether a question or a prompt is open, and
+ * the note of the permission hook what that is. `workedAt`: when a tool last ran, as an older note is of one you answered.
+ */
+export async function withPrompt(f: SessionFile, workedAt = 0): Promise<SessionFile> {
+  const ask = await readPermission(f.sessionId);
+  if (!ask || ask.at < workedAt - 5_000) return f;
+  const screen = (await screenOf(f)) ?? "";
+  if (!CHOICE.test(screen) || promptBox(screen)) return f;
+  return { ...f, status: "waiting", waitingFor: ask.toolName === "AskUserQuestion" ? "input needed" : "permission prompt", statusUpdatedAt: ask.at };
 }
 
 /**
@@ -23,7 +39,7 @@ export async function freshFile(pid: number): Promise<SessionFile | null> {
  * like %0 count per server. Its name decides, not the last list from tmux, so a key never lands in a pane of the same
  * id on your own tmux.
  */
-export function paneTmux(s: Session & { tmux: string }, command: string, ...args: string[]) {
+export function paneTmux(s: { tmux: string }, command: string, ...args: string[]) {
   // A background session's console is known by its name alone, without a pane id.
   const pane = s.tmux.includes(".") ? s.tmux.split(".").pop()! : hostedName(s.tmux) ? `=${s.tmux}:` : s.tmux;
   const full = [command, "-t", pane, ...args];
@@ -31,16 +47,16 @@ export function paneTmux(s: Session & { tmux: string }, command: string, ...args
 }
 
 /** What the session's terminal shows, as plain text or with its colours; null when it can't be read. */
-export async function screenOf(s: Session, colours = false): Promise<string | null> {
+export async function screenOf(s: Pick<Session, "tmux">, colours = false): Promise<string | null> {
   if (!s.tmux) return null;
-  const out = await paneTmux({ ...s, tmux: s.tmux }, "capture-pane", "-p", ...(colours ? ["-e"] : []));
+  const out = await paneTmux({ tmux: s.tmux }, "capture-pane", "-p", ...(colours ? ["-e"] : []));
   return out.ok ? out.stdout : null;
 }
 
 /** Sends raw keys to the terminal that runs the session: tmux directly, VS Code through the helper. */
 export async function sendKeys(s: Session, text: string, tmuxKey: string | null): Promise<ActionResult> {
   if (s.tmux) {
-    const out = await paneTmux({ ...s, tmux: s.tmux }, "send-keys", ...(tmuxKey ? [tmuxKey] : ["-l", text]));
+    const out = await paneTmux({ tmux: s.tmux }, "send-keys", ...(tmuxKey ? [tmuxKey] : ["-l", text]));
     return { ok: out.ok, message: out.ok ? "Sent" : out.stderr.trim() };
   }
   if (s.vscodeLinked) {
@@ -93,11 +109,11 @@ export async function sendAnswer(s: Session, text: string, tmuxKey: string | nul
   return r;
 }
 
-/** Whether an open question has the keyboard: only then it marks one of its choices, as "❯ 1. Yes". */
+/** Whether an open question has the keyboard. */
 async function questionHasKeys(s: Session, tries: number): Promise<boolean> {
   for (let i = 0; i < tries; i++) {
     if (i) await sleep(100);
-    if (/❯\s*\d+\. /.test((await screenOf(s)) ?? "")) return true;
+    if (CHOICE.test((await screenOf(s)) ?? "")) return true;
   }
   return false;
 }

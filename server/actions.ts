@@ -42,11 +42,14 @@ async function settle(pid: number, from: string): Promise<boolean> {
   return false;
 }
 
+const UNSEEN = "Claude Code can't read its own file of this session any more, and Control Room can't see its terminal. Answer it there.";
+
 export async function answerPermission(monitor: Monitor, pid: number, approve: boolean): Promise<ActionResult> {
   const s = find(monitor, pid);
   if (!s) return { ok: false, message: "That session is gone." };
   // Re-read the status right now: a stale card must never press Enter into a prompt that moved on.
   const now = await freshFile(pid);
+  if (now?.broken && !now.tmux) return { ok: false, message: UNSEEN };
   if (!now || now.status !== "waiting" || !(now.waitingFor ?? "").includes("permission")) {
     return { ok: false, message: "The session is no longer waiting for approval." };
   }
@@ -61,6 +64,7 @@ export async function answerQuestion(monitor: Monitor, pid: number, option: numb
   const s = find(monitor, pid);
   if (!s) return { ok: false, message: "That session is gone." };
   const now = await freshFile(pid);
+  if (now?.broken && !now.tmux) return { ok: false, message: UNSEEN };
   const q = s.activity.question;
   if (!now || now.status !== "waiting" || !(now.waitingFor ?? "").includes("input") || !q) {
     return { ok: false, message: "The session is no longer asking." };
@@ -272,7 +276,7 @@ async function tuneRefusal(s: Session, what: "model" | "effort" | "mode"): Promi
   // An open prompt takes every key: Shift+Tab there approves edits for the rest of the session.
   if (now.status === "waiting") return "Answer the session first, then try again.";
   // A command typed during a turn waits for the turn to end, after the saved default was put back.
-  if (what !== "mode" && now.status !== "idle") return `Wait until it is idle. Claude Code changes the ${what} between turns.`;
+  if (what !== "mode" && now.status !== "idle") return now.broken ? DAMAGED : `Wait until it is idle. Claude Code changes the ${what} between turns.`;
   return null;
 }
 
@@ -729,7 +733,8 @@ export async function moveSession(monitor: Monitor, pid: number): Promise<Starte
   moving.add(pid);
   try {
     const file = (await readSessionFiles()).find((x) => x.pid === pid);
-    if (!file || file.status !== "idle" || !["idle", "inactive"].includes(s.activity.kind)) {
+    // A damaged file never says "idle", so the conversation decides alone, as it does for sleep.
+    if (!file || (file.status !== "idle" && !file.broken) || !["idle", "inactive"].includes(s.activity.kind)) {
       return { ok: false, message: "Wait until it is idle. Moving restarts Claude Code, so a running turn or background task would stop." };
     }
     // Everything a restart here needs is checked before Claude Code stops there.

@@ -38,6 +38,7 @@ import { newsState } from "./news.ts";
 import { updateState } from "./update.ts";
 import { pickName, savedName, saveName, tabName } from "./names.ts";
 import { modelName, readTranscript, type TranscriptState } from "./transcript.ts";
+import { withPrompt } from "./typing.ts";
 import { bridgeConnected, helperState, terminalName, windowFor } from "./vscode.ts";
 
 function encodeProjectDir(cwd: string): string {
@@ -413,7 +414,8 @@ export class Monitor {
     const story = storyFor(storyId);
 
     const now = Date.now();
-    const ask = f.status === "waiting" ? await readPermission(f.sessionId) : null;
+    const file = f.broken ? await withPrompt(f, t?.workedAt ?? 0) : f;
+    const ask = file.status === "waiting" ? await readPermission(f.sessionId) : null;
     const reply = lastReply(t);
     const verdict = cfg.aiSummaries && reply ? await storedVerdict(f.sessionId, reply.at) : null;
     const read: Reading = {
@@ -421,7 +423,7 @@ export class Monitor {
       checking: cfg.aiSummaries && reply !== null && !reply.failed && verdict === null && now - reply.at < CHECKING_MS,
       dismissed: isDismissed(f.sessionId, replyKey(f, t)),
     };
-    const activity = deriveActivity(f, t, now, cfg.inactiveAfterMinutes * 60_000, ask, read);
+    const activity = deriveActivity(file, t, now, cfg.inactiveAfterMinutes * 60_000, ask, read);
     const title = t?.agentName ?? tap?.sessionName ?? t?.aiTitle ?? null;
     const branch = git?.branch && !["main", "master"].includes(git.branch) ? git.branch : null;
 
