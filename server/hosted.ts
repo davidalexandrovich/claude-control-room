@@ -136,6 +136,7 @@ export async function screenColours(name: string): Promise<string | null> {
 export interface StartOptions {
   cwd: string;
   name?: string | null; // your name for it, which Claude Code shows in its prompt box, in /resume and on your phone
+  phone?: string | null; // puts it on your phone at once, under this name
   prompt?: string | null;
   resume?: string | null; // a session id to continue
   model?: string | null; // an alias such as "opus", or a full model name
@@ -158,6 +159,7 @@ export function newSessionArgs(name: string, o: StartOptions, shell = process.en
   // "--" ends Claude Code's own options, so a message that starts with "-" stays a message.
   const claude = [
     ...(o.name ? ["--name", o.name] : []),
+    ...(o.phone ? [`--remote-control=${o.phone}`] : []), // one word: a name may start with "-"
     ...(o.model ? ["--model", o.model] : []),
     ...(o.effort ? ["--effort", o.effort] : []),
     ...(o.mode ? ["--permission-mode", o.mode] : []),
@@ -168,11 +170,14 @@ export function newSessionArgs(name: string, o: StartOptions, shell = process.en
     ...(o.skipServers?.length ? ["--settings", JSON.stringify({ deniedMcpServers: o.skipServers.map((serverName) => ({ serverName })) })] : []),
     ...(o.resume ? ["--resume", o.resume] : o.prompt ? ["--", o.prompt] : []),
   ];
-  return claudeInTmux(name, o, claude, shell);
+  // When Claude Code makes up a name for your phone, it starts with this. Its own choice is the Mac's network name, such
+  // as ip-192-168-1-2, which is the same for every session.
+  const called = `CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX=${o.name ?? o.worktree ?? basename(o.cwd)}`;
+  return claudeInTmux(name, o, claude, shell, ["-e", called]);
 }
 
 /** The arguments for `tmux new-session` that run `claude` with these arguments, on the account you picked. */
-function claudeInTmux(name: string, o: Pick<StartOptions, "cwd" | "account" | "cols" | "rows">, claude: string[], shell: string): string[] {
+function claudeInTmux(name: string, o: Pick<StartOptions, "cwd" | "account" | "cols" | "rows">, claude: string[], shell: string, more: string[] = []): string[] {
   const cols = String(Math.max(40, Math.min(400, Math.round(o.cols ?? 120))));
   const rows = String(Math.max(10, Math.min(200, Math.round(o.rows ?? 36))));
   // Another account: Claude Code finds its login, settings and sessions in the folder CLAUDE_CONFIG_DIR names; the
@@ -183,7 +188,7 @@ function claudeInTmux(name: string, o: Pick<StartOptions, "cwd" | "account" | "c
   const run = 'unset ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN; command claude "$@"';
   const command = o.account ? `export CLAUDE_CONFIG_DIR="$1"; shift; ${run}` : `unset CLAUDE_CONFIG_DIR; ${run}`;
   // "$@" hands the prompt over as one argument, so nothing in it is read by the shell.
-  return ["-f", CONF, "-u", "new-session", "-d", "-s", name, "-c", o.cwd, "-x", cols, "-y", rows, shell, "-lic", command, "claude", ...(o.account ? [o.account.dir] : []), ...claude];
+  return ["-f", CONF, "-u", "new-session", "-d", "-s", name, ...more, "-c", o.cwd, "-x", cols, "-y", rows, shell, "-lic", command, "claude", ...(o.account ? [o.account.dir] : []), ...claude];
 }
 
 async function writeConf(): Promise<void> {

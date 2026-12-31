@@ -1,7 +1,7 @@
 // The phone, rename, sleep and wake paths from end to end: the real server code types into a real tmux, where a
 // stand-in for Claude Code runs (stand-in-claude.mjs). Everything is in a home folder and on a tmux server of the test's own.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -222,6 +222,74 @@ describe.skipIf(!TMUX)("a session from start to sleep and back", () => {
     expect(await actions.coordinate(monitor, pid, false)).toEqual({ ok: false, message: "It is not a coordinator." });
     expect((await actions.closeSession(monitor, second.pid, { close: true, deleteWorktree: false, force: false })).ok).toBe(true);
     expect(read("to-claude.log")).toHaveLength(3);
+  });
+
+  // What claude.ai shows, on the account that is signed in now.
+  const shown = () => Object.values(JSON.parse(read("phone.json")[0]) as Record<string, string>);
+  const phone = async (r = actions.startRemoteControl(monitor, pid)) => {
+    const { pid: next, ...said } = await r;
+    pid = next ?? pid;
+    return said;
+  };
+  /** Another Claude account signs in, which takes it off the phone. From then on Claude Code holds its name back. */
+  const signIn = async (account: string) => {
+    writeFileSync(join(home, "account"), account);
+    await vi.waitFor(async () => expect((await now()).remoteUrl).toBeNull(), 5_000);
+  };
+  const isNow = (kind: string) => vi.waitFor(async () => expect((await now()).activity.kind).toBe(kind), 5_000);
+
+  it("has its name on the phone after you changed the account, too: it starts again with it, once", async () => {
+    const before = read("started.log").length;
+    await signIn("two");
+    const [a, b] = await Promise.all([actions.startRemoteControl(monitor, pid), actions.startRemoteControl(monitor, pid)]);
+    expect(b).toBe(a);
+    expect(await phone(Promise.resolve(a))).toEqual({ ok: true, message: "On your phone now as “Cart”. Open the Claude app and tap Code." });
+    expect(shown()).toEqual(["Cart"]);
+    expect(await now()).toMatchObject({ pid, name: "Cart", hosted: true, remoteName: null, nameHeld: true });
+    expect(read("started.log")).toHaveLength(before + 1);
+    expect(JSON.parse(read("started.log").at(-1)!).slice(0, 3)).toEqual(["--name", "Cart", "--remote-control=Cart"]);
+  });
+
+  it("gets a new name there with one click, but not over a message you have not sent", async () => {
+    expect((await actions.renameSession(monitor, pid, "- Cart, part 2")).message).toBe("Renamed to “- Cart, part 2” here. Click its phone button to rename it on your phone too.");
+    expect([shown(), (await now()).remoteName]).toEqual([["Cart"], "Cart"]);
+    expect(phoneButton(await now())).toMatchObject({ does: "send", tip: "On your phone as “Cart”. Click to name it “- Cart, part 2” there too. It starts again for that" });
+    await type("half a mess");
+    expect(await phone()).toEqual({ ok: false, message: expect.stringMatching(/^Another Claude account had it there before.* a message you have not sent/) });
+    expect([shown(), (await box()).typed]).toEqual([["Cart"], "half a mess"]);
+    await type(CLEAR);
+    expect(await phone()).toEqual({ ok: true, message: "On your phone now as “- Cart, part 2”. Open the Claude app and tap Code." });
+    expect([shown(), (await now()).remoteName]).toEqual([["- Cart, part 2"], null]);
+  });
+
+  it("goes to the phone while it works, and gets its name there when it is idle", async () => {
+    await signIn("three");
+    await type("work\r");
+    await isNow("working");
+    expect(await phone()).toEqual({ ok: true, message: expect.stringMatching(/^On your phone now, but as “Chat on …”\. .* Click again when it is idle\.$/) });
+    // At least it says which session it is, not the network name of this Mac.
+    expect(shown()).toEqual(["Chat on - Cart, part 2"]);
+    expect(phoneButton(await now())).toMatchObject({ on: true, does: "open" });
+    expect(await phone()).toEqual({ ok: false, message: expect.stringMatching(/Click again when it is idle\.$/) });
+    await type("stop\r");
+    await isNow("idle");
+    expect(phoneButton(await now()).does).toBe("send");
+    // Asleep, it would come back as the same session there, with the same name.
+    await sleeping.sleepSession(monitor, pid);
+    pid = (await now()).pid;
+    expect(await phone()).toEqual({ ok: true, message: "On your phone now as “- Cart, part 2”. Open the Claude app and tap Code." });
+    expect([shown(), (await now()).remoteName, (await now()).asleep]).toEqual([["- Cart, part 2"], null, false]);
+    expect(read("to-claude.log").slice(3)).toEqual(["work", "stop"]);
+  });
+
+  it("knows the name you gave it on the phone", async () => {
+    const conversation = (await now()).transcriptPath!;
+    const say = (...entries: object[]) => appendFileSync(conversation, entries.map((e) => `${JSON.stringify(e)}\n`).join(""));
+    say({ type: "custom-title", customTitle: "From the phone" }, { type: "agent-name", agentName: "From the phone" });
+    say({ type: "assistant", message: { model: "claude-opus-5-5", stop_reason: "end_turn", content: [{ type: "text", text: "Done." }] }, timestamp: new Date().toISOString() });
+    expect((await now()).remoteName).toBe("From the phone");
+    // Kept, for when the conversation has gone on so long that this part is not read any more.
+    await vi.waitFor(() => expect(readFileSync(join(home, ".claude-control-room", "phone-names.json"), "utf8")).toContain("From the phone"));
   });
 
   it("closes asleep too, and its tile goes", async () => {

@@ -93,11 +93,12 @@ export const jobKey = (jobId: string) => `job:${jobId}`;
 /**
  * Continues a conversation in a console here, as it was: with its model, effort, mode, name and role. A resumed session
  * would start on your defaults. Claude Code keeps a conversation under the folder it started in, and in its account's
- * config folder, so it continues from both. Without `resume` it has no conversation yet, and starts anew.
+ * config folder, so it continues from both. Without `resume` it has no conversation yet, and starts anew. `phone` puts it
+ * on your phone under that name.
  */
 export async function continueHere(
   s: Session,
-  from: { cwd: string; account: AccountRef | null; resume?: string; model: string | null; effort: string | null; mode: string | null },
+  from: { cwd: string; account: AccountRef | null; resume?: string; model: string | null; effort: string | null; mode: string | null; phone?: string },
   started: (console: string) => void = () => {},
 ): Promise<Started & { file?: SessionFile }> {
   const mode = from.mode === "default" ? "manual" : from.mode;
@@ -108,8 +109,8 @@ export async function continueHere(
   };
   // Only a name you gave it: any other is Control Room's own idea of what the session does, and that changes.
   const given = s.nameSource === "tab" || s.nameSource === "saved" || s.nameSource === "custom";
-  const name = given ? remoteTitle(s.name, s.nameSource) || null : null;
-  const r = await startSession({ cwd: from.cwd, resume: from.resume, account: from.account, name, ...keep, ...roleOf(s.sessionId) });
+  const name = from.phone ?? (given ? remoteTitle(s.name, s.nameSource) || null : null);
+  const r = await startSession({ cwd: from.cwd, resume: from.resume, account: from.account, name, phone: from.phone, ...keep, ...roleOf(s.sessionId) });
   if (!r.ok || !r.name) return r;
   started(r.name);
   const file = await hostedFile(r.name, 15_000);
@@ -132,7 +133,7 @@ export async function takeClaimsAlong(s: Session, file: SessionFile): Promise<st
 }
 
 /** What sleepRefusal can't see: what only a look at its files and its screen right now can tell. */
-async function sleepRefusalNow(s: Session, f: SessionFile): Promise<string | null> {
+export async function sleepRefusalNow(s: Session, f: SessionFile): Promise<string | null> {
   const now = await freshFile(s.pid);
   if (!now) return "That session is gone.";
   if (now.status !== "idle" && !now.broken) return "It started something just now.";
@@ -175,36 +176,39 @@ export async function sleepSession(monitor: Monitor, pid: number): Promise<Actio
 
 const waking = new Map<string, Promise<Started>>(); // a second click joins the first, or two would run one conversation
 
-/** Gives a session a console here: a sleeping one is woken, and one that runs in the background is shown. */
-export function wakeSession(monitor: Monitor, pid: number): Promise<Started> {
+/**
+ * Gives a session a console here: a sleeping one is woken, and one that runs in the background is shown. With `phone`,
+ * a sleeping one goes on your phone under that name.
+ */
+export function wakeSession(monitor: Monitor, pid: number, phone?: string): Promise<Started> {
   const s = find(monitor, pid);
   const f = monitor.files.get(pid);
   if (!s || !f) return Promise.resolve({ ok: false, message: "That session is gone." });
   if (s.hosted) return Promise.resolve({ ok: true, message: "It is awake.", pid });
   if (!s.asleep && !s.jobId) return Promise.resolve({ ok: false, message: "It runs in another terminal." });
-  const started = waking.get(s.sessionId) ?? wake(monitor, s, f).finally(() => waking.delete(s.sessionId));
+  const started = waking.get(s.sessionId) ?? wake(monitor, s, f, phone).finally(() => waking.delete(s.sessionId));
   waking.set(s.sessionId, started);
   return started;
 }
 
-async function wake(monitor: Monitor, s: Session, f: SessionFile): Promise<Started> {
+async function wake(monitor: Monitor, s: Session, f: SessionFile, phone?: string): Promise<Started> {
   if (!tmuxReady()) return { ok: false, message: "Control Room needs tmux for this. Install it: brew install tmux" };
   // Its console shows from the start: a long conversation can ask how to continue before Claude Code is ready.
   const opened = (name: string) => {
     noteWaking(s.sessionId, name);
     void monitor.fresh();
   };
-  const out = f.jobId ? await showJob(f.jobId, f, opened) : await resume(s, f, opened);
+  const out = f.jobId ? await showJob(f.jobId, f, opened) : await resume(s, f, opened, phone);
   const note = out.file && s.asleep ? await takeClaimsAlong(s, out.file) : undefined;
   await monitor.fresh();
   return { ok: out.ok, message: out.message, pid: out.pid ?? (out.ok ? s.pid : undefined), name: out.name, ...(note ? { note } : {}) };
 }
 
-async function resume(s: Session, f: SessionFile, opened: (console: string) => void): Promise<Started & { file?: SessionFile }> {
+async function resume(s: Session, f: SessionFile, opened: (console: string) => void, phone?: string): Promise<Started & { file?: SessionFile }> {
   if (!existsSync(f.cwd)) return { ok: false, message: `Its folder is gone: ${f.cwd}` };
   const as = sleeperOf(s.sessionId);
   const kept = as ?? { model: s.modelId, effort: s.effortIsDefault ? null : s.effort, mode: s.mode };
-  const r = await continueHere(s, { cwd: f.cwd, account: f.account, resume: s.sessionId, model: kept.model, effort: kept.effort, mode: kept.mode }, opened);
+  const r = await continueHere(s, { cwd: f.cwd, account: f.account, resume: s.sessionId, model: kept.model, effort: kept.effort, mode: kept.mode, phone }, opened);
   if (r.ok && r.file && r.file.sessionId !== s.sessionId) await dropSleeper(s.sessionId);
   return r.ok ? { ...r, message: "It is awake again." } : r;
 }

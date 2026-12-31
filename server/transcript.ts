@@ -2,6 +2,7 @@ import { open, stat } from "node:fs/promises";
 import { dirname, isAbsolute, resolve } from "node:path";
 import type { ArtifactLink, ChatLine, QuestionPreview, ToolPreview } from "../shared/types.ts";
 import { HOME } from "./paths.ts";
+import { bridgeIdIn, isNamed } from "./remote.ts";
 
 export interface ToolUse {
   id: string;
@@ -26,6 +27,18 @@ export interface Timer {
 
 export const WAKE_UP = "wake-up";
 
+/** What a conversation notes about its time on your phone. */
+export interface PhoneNote {
+  id: string | null; // the session on claude.ai it is; null after Remote Control was turned off
+  // Another Claude account had the conversation there before. From then on Claude Code tells claude.ai nothing from
+  // before it connects: not its earlier messages, and no name, however often you /rename it. That never ends.
+  held: boolean;
+  name: string | null; // the name you gave it on your phone, which comes back here as a title
+  // A new title, until the next entries tell where it is from: your phone, a /rename typed here, or the --name it was
+  // started with.
+  next: string | null;
+}
+
 export interface TranscriptState {
   path: string;
   offset: number; // bytes consumed so far
@@ -34,6 +47,7 @@ export interface TranscriptState {
   pending: ToolUse[]; // tool calls with no result yet, oldest first
   aiTitle: string | null;
   agentName: string | null;
+  phone: PhoneNote | null; // null for one that never was on your phone
   lastPrompt: string | null;
   lastPromptAt: number | null; // when you last sent the session a message
   prLink: { number: number; url: string; repo: string } | null;
@@ -77,6 +91,7 @@ export function emptyState(path: string): TranscriptState {
     pending: [],
     aiTitle: null,
     agentName: null,
+    phone: null,
     lastPrompt: null,
     lastPromptAt: null,
     prLink: null,
@@ -219,6 +234,7 @@ function noteLineBefore(state: TranscriptState, line: Buffer): void {
   // Most of the file is long answers of tools, such as pictures. Of the long lines only Claude's own count: files it wrote.
   if (line.length > LONG_LINE && !line.toString("latin1", 0, 1000).includes('"role":"assistant"')) return;
   const raw = line.toString("latin1"); // one byte per letter, which is the fastest to search
+  if (raw.length < 1000 && raw.includes('"type":"bridge-session"')) return notePhone(state, parse(raw) ?? {});
   const tool = raw.includes('"name":"');
   const page = raw.includes('"artifact_id"');
   const timer = (tool && TIMER_TOOL.test(raw)) || TIMER_MARKS.some((m) => raw.includes(m));
@@ -318,7 +334,15 @@ function applyEntry(state: TranscriptState, e: Entry): void {
       if (typeof e.agentName === "string") state.agentName = e.agentName;
       return;
     case "custom-title":
-      if (typeof e.customTitle === "string") state.agentName = e.customTitle;
+      if (typeof e.customTitle !== "string") return;
+      if (state.phone?.id && state.agentName !== null && e.customTitle !== state.agentName) {
+        namedOnPhone(state);
+        state.phone.next = e.customTitle;
+      }
+      state.agentName = e.customTitle;
+      return;
+    case "bridge-session":
+      notePhone(state, e);
       return;
     case "last-prompt":
       if (typeof e.lastPrompt === "string") state.lastPrompt = e.lastPrompt;
@@ -349,13 +373,17 @@ function applyEntry(state: TranscriptState, e: Entry): void {
       if (e.subtype === "local_command" && typeof e.content === "string") readCommandOutput(state, e.content);
       if (e.subtype === "turn_duration") state.turnEnd = { at: timeOf(e) ?? state.lastEntryAt ?? 0, agents: Number(e.pendingBackgroundAgentCount) || 0 };
       if (e.subtype === "scheduled_task_fire") noteTimer(state, e);
+      // It just connected, so it just started.
+      if (e.subtype === "bridge_status" && state.phone) state.phone.next = null;
       return;
     case "user":
       if (e.isSidechain) return;
+      namedOnPhone(state);
       applyUser(state, e);
       return;
     case "assistant":
       if (e.isSidechain) return;
+      namedOnPhone(state);
       applyAssistant(state, e);
       return;
   }
@@ -399,7 +427,28 @@ function noteTimer(state: TranscriptState, e: Entry): void {
   }
 }
 
+/** Claude Code writes this entry when a session goes on your phone or leaves it, and again with every turn. */
+function notePhone(state: TranscriptState, e: Entry): void {
+  const id = bridgeIdIn(String(e.bridgeSessionId ?? ""));
+  const held = e.noHistoryBackfill === true || (state.phone?.held ?? false);
+  if (state.phone?.id === id) state.phone.held = held;
+  else state.phone = { id, held, name: null, next: null };
+}
+
+/** The conversation goes on, and nothing here explained its new title: you gave it on your phone. */
+function namedOnPhone(state: TranscriptState): void {
+  if (state.phone?.next) Object.assign(state.phone, { name: state.phone.next, next: null });
+}
+
+/** A /rename was typed here, so the title it made is not from your phone. */
+function renamedHere(phone: PhoneNote, name: string): void {
+  if (phone.next !== null) phone.next = null;
+  else if (isNamed(phone.name, name)) phone.name = null; // Claude said something in between
+}
+
 function readCommandOutput(state: TranscriptState, content: string): void {
+  const name = /<command-name>\/rename<\/command-name>[\s\S]*<command-args>([\s\S]*?)<\/command-args>/.exec(content)?.[1];
+  if (name !== undefined && state.phone) renamedHere(state.phone, name);
   const effort = /Set effort level to (\w+)/.exec(content);
   if (effort) state.effort = effort[1].toLowerCase();
 }

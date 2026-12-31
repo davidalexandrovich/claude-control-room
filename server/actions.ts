@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { claudeCommand, isEffort, isMode, isModel, modeName, modelAlias, MODELS } from "../shared/claude.ts";
 import { leadRefusal } from "../shared/folders.ts";
 import { openTarget } from "../shared/ides.ts";
+import { restartRefusal } from "../shared/phone.ts";
 import type { AccountRef, ActionResult, ClosePlan, CloseRequest, Session, WorktreeReport } from "../shared/types.ts";
 import { accountByDir, homeDir } from "./homes.ts";
 import { chromeArgs, chromeProfiles, profileOf } from "./chrome.ts";
@@ -19,12 +20,13 @@ import { chosenIde, openInIde } from "./ide.ts";
 import type { Monitor } from "./monitor.ts";
 import { findTranscript, noteMode, replyKey } from "./monitor.ts";
 import { readSessionFiles, type SessionFile } from "./session-files.ts";
-import { continueHere, endProcesses, forgetAsleep, hostedFile, jobKey, type Started, stopProcess, takeClaimsAlong, wakeSession } from "./sleeping.ts";
+import { continueHere, endProcesses, forgetAsleep, hostedFile, jobKey, sleepRefusalNow, sleepSession, type Started, stopProcess, takeClaimsAlong, wakeSession } from "./sleeping.ts";
 import { addFolder, cleanFolder, coordinatorOf, folderNames, placeFolder, removeFolder, renameFolder, setCoordinator, setFolder, shiftFolder } from "./folders.ts";
 import { leadOptions, promotion, threadPrompt, writeThreadScript } from "./projects.ts";
 import { cleanName, saveName } from "./names.ts";
 import { launch, run, sleep } from "./proc.ts";
-import { isNamed, REMOTE_COMMAND, remoteRefusal, remoteTitle, renameCommand } from "./remote.ts";
+import { notePhoneName } from "./phone-names.ts";
+import { isNamed, REMOTE_COMMAND, REMOTE_OFF, remoteRefusal, remoteTitle, renameCommand } from "./remote.ts";
 import { place } from "./order.ts";
 import { keepDefaults, readTap, type Tap } from "./statusline.ts";
 import { boxOf, find, freshFile, KEYS, screenOf, sendAnswer, sendKeys, typeCommand } from "./typing.ts";
@@ -88,23 +90,44 @@ async function giveName(s: Session, title: string): Promise<ActionResult> {
   return { ok: false, message: "Claude Code did not take its name. Look at the session to see why." };
 }
 
+type OnPhone = ActionResult & { pid?: number };
+
+const sending = new Map<string, Promise<OnPhone>>(); // a second click joins the first, which can take some seconds
+
+/** Puts the session on your phone under the name it has here. Every phone button and key comes through this. */
+export function startRemoteControl(monitor: Monitor, pid: number): Promise<OnPhone> {
+  const s = find(monitor, pid);
+  if (!s) return Promise.resolve({ ok: false, message: "That session is gone." });
+  const sent = sending.get(s.sessionId) ?? toPhone(monitor, s).finally(() => sending.delete(s.sessionId));
+  sending.set(s.sessionId, sent);
+  return sent;
+}
+
 /**
- * Puts the session on your phone under the name it has here. Every phone button and key comes through this. The name goes
- * in first, with /rename: whatever follows /remote-control itself goes to Claude as a message. Claude Code runs both at
- * once, even mid-turn. One that is there already under another name gets the right one.
+ * The name goes in first, with /rename: whatever follows /remote-control itself goes to Claude as a message. Claude Code
+ * runs both at once, even mid-turn. One that is there already under another name gets the right one. Where Claude Code
+ * holds the name back, the session starts again with it.
  */
-export async function startRemoteControl(monitor: Monitor, pid: number): Promise<ActionResult & { pid?: number }> {
-  let s = find(monitor, pid);
-  if (!s) return { ok: false, message: "That session is gone." };
+async function toPhone(monitor: Monitor, picked: Session): Promise<OnPhone> {
+  let s: Session | null = picked;
   if (s.terminal) return { ok: false, message: "Only a Claude Code session can go to your phone." };
+  const title = remoteTitle(s.name, s.nameSource);
+  const there = s.remoteUrl !== null;
+  if (there && s.remoteName === null) return { ok: true, message: "It is already on your phone." };
+  if (title && s.nameHeld) {
+    const why = await cantRestart(monitor, s);
+    if (!why) return startOnPhone(monitor, s, title);
+    if (there) return { ok: false, message: `${HELD} ${why}` };
+  }
   // One that sleeps, or runs in the background without a console, needs a terminal to type in.
   if (s.asleep || (s.jobId && !s.tmux && !s.vscodeLinked)) {
-    const woken = await wakeSession(monitor, pid);
+    const woken = await wakeSession(monitor, s.pid);
     if (!woken.ok || !woken.pid) return woken;
     s = find(monitor, woken.pid);
     if (!s || !(await atItsPrompt(s))) return { ok: false, message: "It is awake, but asks something first. Answer it in its console, then try again.", pid: woken.pid };
+    // One that fell asleep on your phone goes there again by itself. A command meanwhile would open a menu.
+    if (monitor.transcriptOf(s.pid)?.phone?.id) await onPhone(s.sessionId, 8_000);
   }
-  const title = remoteTitle(s.name, s.nameSource);
   if (!s.tmux && !s.vscodeLinked) {
     const helper = s.ide === "vscode" ? ", or install the VS Code helper (Settings)" : "";
     return { ok: false, message: `Control Room can't type in this terminal. Type there: ${title ? `${renameCommand(title).trim()}, then ` : ""}/remote-control${helper}.` };
@@ -115,22 +138,103 @@ export async function startRemoteControl(monitor: Monitor, pid: number): Promise
   if (before!.broken) return { ok: false, message: DAMAGED };
   const named = !title || isNamed(before!.name, title) ? null : await giveName(s, title);
   // A second /remote-control would open Claude Code's Remote Control menu in the terminal.
-  if (before!.bridgeSessionId) {
-    if (named?.ok) await keepName(s, title);
-    await monitor.fresh();
-    return named ? { ok: named.ok, message: named.ok ? `Your phone shows it as “${title}” now.` : named.message } : { ok: true, message: "It is already on your phone." };
+  if (!before!.bridgeSessionId) {
+    const r = await typeCommand(s, REMOTE_COMMAND);
+    if (!r.ok) return r;
   }
-  const r = await typeCommand(s, REMOTE_COMMAND);
-  if (!r.ok) return r;
-  for (let i = 0; i < 24; i++) {
+  const id = before!.bridgeSessionId ?? (await onPhone(s.sessionId, 6_000));
+  if (!id) return { ok: false, message: "Sent /remote-control, but it did not connect. Look at the session to see why." };
+  if (named?.ok !== false) await keepName(s, title);
+  const now = await notedOnPhone(monitor, s.pid, id);
+  if (now?.nameHeld && now.remoteName !== null) {
+    const why = await cantRestart(monitor, now);
+    if (!why) return startOnPhone(monitor, now, title);
+    return { ok: true, message: `On your phone now, but as “${now.remoteName}”. ${HELD} ${why}`, pid: s.pid };
+  }
+  if (there) return { ok: named?.ok !== false, message: named?.ok === false ? named.message : `Your phone shows it as “${title}” now.` };
+  const as = !title ? "" : named?.ok === false ? `, but not under its name: ${named.message}` : ` as “${title}”`;
+  return { ok: true, message: `On your phone now${as}${as.endsWith(".") ? "" : "."} ${OPEN_APP}`, pid: s.pid };
+}
+
+const OPEN_APP = "Open the Claude app and tap Code.";
+const HELD = "Another Claude account had it there before, so Claude Code holds its name back until it starts again.";
+const SOON_MS = 20_000; // Claude Code starts and connects within this time, unless it asks you something first
+
+/** The session once its conversation tells of its time on your phone, which is a moment after it connects. */
+async function notedOnPhone(monitor: Monitor, pid: number, bridgeId: string): Promise<Session | null> {
+  for (let i = 0; ; i++) {
+    await monitor.fresh();
+    const t = monitor.transcriptOf(pid);
+    // Without a message there is no conversation yet.
+    if (!t || t.phone?.id === bridgeId || i === 8) return find(monitor, pid);
     await sleep(250);
-    if (!(await freshFile(s.pid))?.bridgeSessionId) continue;
-    if (named?.ok !== false) await keepName(s, title);
-    await monitor.fresh();
-    const as = !title ? "" : named?.ok === false ? `, but not under its name: ${named.message}` : ` as “${title}”`;
-    return { ok: true, message: `On your phone now${as}${as.endsWith(".") ? "" : "."} Open the Claude app and tap Code.`, pid: s.pid };
   }
-  return { ok: false, message: "Sent /remote-control, but it did not connect. Look at the session to see why." };
+}
+
+/** The session's id on claude.ai, once it is on your phone; null when that takes too long. */
+async function onPhone(sessionId: string, waitMs: number): Promise<string | null> {
+  for (const from = Date.now(); Date.now() < from + waitMs; ) {
+    await sleep(Date.now() < from + SOON_MS ? 250 : 2_000);
+    const f = (await readSessionFiles()).find((x) => x.sessionId === sessionId && x.bridgeSessionId);
+    if (f) return f.bridgeSessionId;
+  }
+  return null;
+}
+
+/** Why the session can't start again right now to get its name on your phone, and what to do; null when it can. */
+async function cantRestart(monitor: Monitor, s: Session): Promise<string | null> {
+  const why = restartRefusal(s);
+  if (why || s.asleep) return why;
+  const f = monitor.files.get(s.pid);
+  return f ? sleepRefusalNow(s, f) : "That session is gone.";
+}
+
+/**
+ * Starts the session again and puts it on your phone under this name: the one a session starts with is the only name
+ * Claude Code passes on for a conversation that another account had there. The conversation goes on where it was.
+ */
+async function startOnPhone(monitor: Monitor, s: Session, title: string, again = true): Promise<OnPhone> {
+  // Without this it would come back as the session it is on claude.ai now, which keeps the name it has there.
+  const left = s.remoteUrl !== null;
+  if (left && !(await leavePhone(s))) return { ok: false, message: "Claude Code did not take it off your phone, so it keeps its name there. Look at the session to see why." };
+  if (!s.asleep) {
+    const slept = await sleepSession(monitor, s.pid);
+    if (!slept.ok) return { ok: false, message: left ? `It is off your phone now, but did not start again. ${slept.message}` : slept.message };
+  }
+  const asleep = monitor.snapshot?.sessions.find((x) => x.sessionId === s.sessionId);
+  if (!asleep) return { ok: false, message: "That session is gone." };
+  const before = left ? null : monitor.transcriptOf(asleep.pid)?.phone?.id;
+  const woken = await wakeSession(monitor, asleep.pid, title);
+  if (!woken.ok) return woken;
+  await keepName(s, title);
+  const sessionId = find(monitor, woken.pid ?? asleep.pid)?.sessionId ?? s.sessionId;
+  // You may answer what it asks first a while later. Its name there is noted then too.
+  const connected = onPhone(sessionId, 10 * 60_000).then(async (id) => {
+    if (id && id !== before) await notePhoneName(id, title);
+    return id;
+  });
+  const id = await Promise.race([connected, sleep(SOON_MS).then(() => null)]);
+  await monitor.fresh();
+  const now = monitor.snapshot?.sessions.find((x) => x.sessionId === sessionId);
+  if (!now) return { ok: false, message: "Claude Code stopped right after it started." };
+  if (!id) {
+    const asks = now.asleep || (await freshFile(now.pid))?.status === "waiting";
+    const message = asks ? `It asks something first. Answer it in its console, and it goes to your phone as “${title}”.` : "It started again, but is not on your phone yet. Look at the session to see why.";
+    return { ok: false, message, pid: now.pid };
+  }
+  // It fell asleep on your phone, and came back as the same session there, under the name it had.
+  if (id === before && now.remoteName && again) return startOnPhone(monitor, now, title, false);
+  return { ok: true, message: `On your phone now as “${now.remoteName ?? title}”. ${OPEN_APP}`, pid: now.pid };
+}
+
+/** Turns Remote Control off in the session. Says whether that worked. */
+async function leavePhone(s: Session): Promise<boolean> {
+  if (!(await typeCommand(s, REMOTE_OFF)).ok) return false;
+  for (let i = 0; i < 20; i++) {
+    await sleep(250);
+    if (!(await freshFile(s.pid))?.bridgeSessionId) return true;
+  }
+  return false;
 }
 
 /** Your phone keeps the name it got. Kept here too, the tile can't move on to a newer title or summary. */
@@ -443,7 +547,7 @@ export async function renameSession(monitor: Monitor, pid: number, raw: unknown)
       return { ok: false, message: `The name was not saved: ${(err as Error).message}` };
     }
   }
-  const told = name !== null && !s.terminal && (await canTypeName(s)) && (await giveName(s, remoteTitle(name, "saved"))).ok;
+  const told = name !== null && !s.terminal && (await canTypeName(s)) && (await giveName(s, remoteTitle(name, "saved"))).ok && !s.nameHeld;
   await monitor.fresh();
   if (!name) return { ok: true, message: "Name cleared" };
   if (!s.remoteUrl) return { ok: true, message: `Renamed to “${name}”` };

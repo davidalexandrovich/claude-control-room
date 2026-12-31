@@ -19,11 +19,12 @@ export function answerable(s: Session): boolean {
 
 /** What every phone button, menu item and key does. shared/phone.ts says what they show, and what this will do. */
 export function toPhone(s: Session): void {
-  // The first click still types into the session: a second one would type on top of it.
-  if (getState().busy[`${s.pid}:remote`]) return;
+  // The first click still types into the session: a second one would type on top of it. It may start again meanwhile,
+  // with another pid.
+  if (getState().busy[`${s.sessionId}:remote`]) return;
   const { does, tip } = phoneButton(s);
   if (does === "open") void api("/api/open", { url: s.remoteUrl, pid: s.pid });
-  else if (does === "send") void act(`${s.pid}:remote`, `/api/sessions/${s.pid}/remote`);
+  else if (does === "send") void act(`${s.sessionId}:remote`, `/api/sessions/${s.pid}/remote`);
   else toast(tip, "error");
 }
 

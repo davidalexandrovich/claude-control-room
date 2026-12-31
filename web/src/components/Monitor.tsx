@@ -265,7 +265,7 @@ export function AskCard({ s, console }: { s: Session; console?: boolean }) {
  * opens it at claude.ai. Its looks differ by place, never its words or what it does.
  */
 export function RemoteButton({ s, look = "pill" }: { s: Session; look?: "pill" | "button" | "icon" | "bar" }) {
-  const sending = useStore((st) => !!st.busy[`${s.pid}:remote`]);
+  const sending = useStore((st) => !!st.busy[`${s.sessionId}:remote`]);
   const { on, does, label, tip } = phoneButton(s);
   const size = look === "pill" ? 13 : look === "button" ? 15 : 14;
   const icon = sending ? <LoaderCircle size={size} className="spin-fast" /> : <Smartphone size={size} />;

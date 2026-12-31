@@ -254,6 +254,9 @@ It keeps running on your Mac, so you can reply from your phone or from the termi
 - **Under another name there?** Hover the button to see it. One click gives the session its right name on your phone too.
 - **Asleep?** One click wakes it first, and then puts it on your phone.
 - **Busy?** It works while Claude is busy too. Only a session that asks you something must get its answer first.
+- **Signed in to another Claude account since?** Then Claude Code no longer passes on the name of a conversation that was on the phone before.
+  So Control Room starts the session again with its name, which takes a few seconds. The conversation goes on where it was.
+  It never cuts off work for that. A busy session goes to your phone at once, as “Chat on …”, and one more click gives it its name when it is idle.
 
 ### Two Claude accounts
 
@@ -562,6 +565,9 @@ Each call costs about 0.04¢. It runs once for each finished reply, and now and 
 **rc** types into the session's terminal, the same way Approve does: through `tmux`, or through the VS Code helper.
 It types `/rename` with the tile's name, and then `/remote-control`. A new session that has no name yet goes without one.
 The name goes in first because newer versions of Claude Code send any text after `/remote-control` to Claude as a message.
+A conversation that another account had on the phone is a special case: Claude Code marks it for good (`noHistoryBackfill` in its transcript), and holds its earlier messages and its name back.
+Only the name it starts with gets through. So Control Room turns Remote Control off there, ends the process, and continues the conversation with `claude --resume … --remote-control=<name>`.
+Your phone then shows only the messages from that moment on. Which name each session got is in `~/.claude-control-room/phone-names.json`.
 
 **A message you did not send** stays yours. Before Control Room types a command or an answer, it sets your text aside with Claude Code's own `Ctrl+S`, and brings it back after that.
 A VS Code terminal can't be read from outside. There your text is cleared first. Press `Ctrl+Y` in that session to get it back.
@@ -596,6 +602,7 @@ The console is a tmux control-mode client: it streams the session's output to th
 - The app's server listens on `127.0.0.1` only. Other computers cannot reach it.
 - It checks the `Host` and `Origin` of every request. Every action also needs a header that a web page from another site cannot send.
 - Approve, Reject and **rc** read the session's status again right before they press a key. **rc** never types into a session that is asking you something.
+  It starts a session again only when that one is idle, and holds no message you did not send.
 - **Rename** changes the VS Code tab, or for other terminals `~/.claude-control-room/names.json`. It types only `/rename` into a session, and only when that session runs in `tmux` and asks you nothing at that moment.
 - A console types only what you type in it. It reaches only the sessions Control Room started, on its own tmux server.
 - **Sleep** never stops a session that still works, asks you something, or holds a message you did not send. It checks that again right before.
@@ -624,6 +631,8 @@ The dashboard needs a way to type into the session's terminal. Install the VS Co
 
 **rc does not work.**
 - *Can't type in this terminal:* rc needs the VS Code helper, or a session that runs in `tmux`. In other terminals, type `/rename` and the name yourself, then `/remote-control`.
+- *It shows up as “Chat on …”:* another Claude account had it on the phone before. Click **rc** again when the session is idle.
+  A session in another terminal first needs **Move here**, in its details.
 - *Did not connect:* look at the session. The first time, Claude Code asks you there to confirm Remote Control.
   It also needs a claude.ai login, not an API key. On Team and Enterprise plans, an admin must turn Remote Control on first.
 
