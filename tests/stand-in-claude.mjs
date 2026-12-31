@@ -1,7 +1,7 @@
 // Stands in for Claude Code in live.test.ts. It draws a prompt box, keeps a session file as Claude Code does, and knows
 // /rename, /remote-control, --name, --resume, and Ctrl+S, which sets the typed words aside. Anything else typed into it
-// is a message, and lands in to-claude.log. The message "ask me" makes it ask for permission; answers.log has the answer.
-// "work" keeps it busy until "stop".
+// is a message, and lands in to-claude.log. The message "ask me" makes it ask for permission, and "ask me what" a question;
+// answers.log has the answer. "work" keeps it busy until "stop". "break" damages its session file.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -29,7 +29,8 @@ const file = {
   statusUpdatedAt: Date.now(),
   tmux,
 };
-const save = () => writeFileSync(path, JSON.stringify(file));
+let damaged = false; // Claude Code can't read such a file, so it never writes to it again
+const save = () => damaged || writeFileSync(path, JSON.stringify(file));
 
 // Your phone, as Claude Code 2.1.358 treats it. The file account says who is signed in, and phone.json is what claude.ai
 // shows: a name for each session there. A conversation that another account had there is held back from then on: only the
@@ -84,10 +85,14 @@ let typed = "";
 let aside = "";
 const rule = "─".repeat(60);
 const asking = () => file.status === "waiting";
+const PERMISSION = { tool: "Bash", input: { command: "make" }, waitingFor: "permission prompt", title: "Do you want to proceed?", choices: ["Yes", "No"] };
+const FORM = { questions: [{ question: "May I push it?", options: [{ label: "Push" }, { label: "Hold" }] }] };
+const QUESTION = { tool: "AskUserQuestion", input: FORM, waitingFor: "input needed", title: "May I push it?", choices: ["Push", "Hold"] };
+let open = PERMISSION; // what it asks, or asked last
 function draw() {
   const hint = aside ? "draft stashed" : "";
   const mark = typed ? " " : "❯";
-  const question = asking() ? ` Do you want to proceed?\r\n ${mark} 1. Yes\r\n   2. No\r\n` : "";
+  const question = asking() ? ` ${open.title}\r\n ${mark} 1. ${open.choices[0]}\r\n   2. ${open.choices[1]}\r\n` : "";
   // An open question takes the place of the prompt box, unless words wait in it.
   const box = asking() && !typed ? "" : `\x1b[39m❯\u00a0${typed}\r\n${rule}\r\n  ⏵⏵ auto mode on\r\n`;
   process.stdout.write(`\x1b[2J\x1b[H${question}${hint.padStart(60)}\r\n── ${file.name} ─\r\n${box}`);
@@ -99,10 +104,23 @@ function is(status, waitingFor) {
   draw();
 }
 
+/** Its permission hook notes what it asks. The conversation has the call of a question at once, and that of a tool later. */
+function ask(what) {
+  open = what;
+  const notes = join(HOME, ".claude-control-room", "permissions");
+  mkdirSync(notes, { recursive: true });
+  writeFileSync(join(notes, `${file.sessionId}.json`), JSON.stringify({ tool_name: what.tool, tool_input: what.input }));
+  if (what === QUESTION) note({ type: "assistant", message: { stop_reason: "tool_use", content: [{ type: "tool_use", id: "ask", name: what.tool, input: what.input }] }, timestamp: new Date().toISOString() });
+  is("waiting", what.waitingFor);
+}
+
 /** Without words in the box, a question takes the keys. */
 function answer(c) {
-  if (c !== "\r" && c !== "\u001b") return;
-  appendFileSync(join(HOME, "answers.log"), c === "\r" ? "yes\n" : "no\n");
+  const said = open === QUESTION ? (/[12]/.test(c) ? c : null) : { "\r": "yes", "\u001b": "no" }[c];
+  if (!said) return;
+  appendFileSync(join(HOME, "answers.log"), `${said}\n`);
+  const at = new Date().toISOString();
+  if (open === QUESTION) note({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "ask", content: said }] }, timestamp: at }, { type: "system", subtype: "turn_duration", timestamp: at });
   is("idle");
 }
 
@@ -117,9 +135,15 @@ function enter(line) {
   // A second one opens a menu, which takes the keys: a test then finds the command among the messages.
   else if (line.trim() === "/remote-control" && !file.bridgeSessionId) connect(null);
   else if (line.trim()) appendFileSync(join(HOME, "to-claude.log"), `${line}\n`);
-  if (line === "ask me") {
+  if (line === "ask me" || line === "ask me what") {
     is("busy");
-    setTimeout(() => is("waiting", "permission prompt"), 600);
+    setTimeout(() => ask(line === "ask me" ? PERMISSION : QUESTION), 600);
+  }
+  if (line === "break") {
+    is("busy");
+    appendFileSync(path, "}");
+    damaged = true;
+    is("idle");
   }
   if (line === "work") is("busy");
   if (line === "stop") is("idle");

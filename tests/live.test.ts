@@ -1,7 +1,7 @@
 // The phone, rename, sleep, wake and project paths from end to end: the real server code types into a real tmux, where a
 // stand-in for Claude Code runs (stand-in-claude.mjs). Everything is in a home folder and on a tmux server of the test's own.
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -358,4 +358,53 @@ describe.skipIf(!TMUX)("a session from start to sleep and back", () => {
     expect(await now()).toBeUndefined();
     expect(readFileSync(join(home, ".claude-control-room", "asleep.json"), "utf8").trim()).toBe("{}");
   });
+
+  it("sees what a session asks though its file is damaged, and sends your answer", async () => {
+    pid = (await actions.newSession(monitor, { cwd: work })).pid!;
+    id = tile(pid).sessionId;
+    talk(id);
+    await type("break\r");
+    expect(readFileSync(join(home, ".claude", "sessions", `${pid}.json`), "utf8")).toMatch(/"status":"busy".*\}\}$/);
+    expect((await now()).activity).toMatchObject({ kind: "idle", askedYou: true });
+    expect(await actions.setModel(monitor, pid, "sonnet")).toMatchObject({ ok: false, message: expect.stringMatching(/Put it to sleep and wake it once/) });
+
+    await type("ask me what\r");
+    await isNow("question");
+    const { activity } = await now();
+    expect(activity).toMatchObject({ label: "Asked you a question", question: { question: "May I push it?", options: [{ label: "Push" }, { label: "Hold" }] } });
+    expect(Date.now() - activity.since).toBeLessThan(5_000);
+    expect(await actions.answerQuestion(monitor, pid, 1)).toEqual({ ok: true, message: "Answered “Hold”" });
+    expect([read("answers.log").at(-1), (await now()).activity.kind]).toEqual(["2", "idle"]);
+    expect(await actions.answerQuestion(monitor, pid, 1)).toEqual({ ok: false, message: "The session is no longer asking." });
+
+    await type("ask me\r");
+    await isNow("approval");
+    expect((await now()).activity).toMatchObject({ label: "Needs your approval", detail: "Run a command: make" });
+    expect(await actions.answerPermission(monitor, pid, true)).toEqual({ ok: true, message: "Approved" });
+    expect([read("answers.log").at(-1), (await now()).activity.kind]).toEqual(["yes", "idle"]);
+    await close(pid);
+  }, 30_000);
+
+  it("moves a session here though its file is damaged, and that gives it a new file", async () => {
+    // It runs in a terminal of your own. The file is from the middle of a turn that is over now.
+    const folder = join(home, ".claude", "sessions");
+    const before = readdirSync(folder);
+    execFileSync(TMUX!, ["-L", SOCKET, "new-session", "-d", "-s", "own", "-c", work, join(bin, "claude")]);
+    const own = await vi.waitFor(() => {
+      const added = readdirSync(folder).filter((n) => !before.includes(n));
+      return JSON.parse(readFileSync(join(folder, added[0]), "utf8")) as { pid: number; sessionId: string };
+    }, 5_000);
+    [pid, id] = [own.pid, own.sessionId];
+    talk(id);
+    writeFileSync(join(folder, `${pid}.json`), `${JSON.stringify({ ...own, tmux: undefined, status: "busy" })}}`);
+    expect(await now()).toMatchObject({ hosted: false, tmux: null, activity: { kind: "idle" } });
+
+    const r = await actions.moveSession(monitor, pid);
+    expect(r).toMatchObject({ ok: true, message: "Moved to Control Room. Its old terminal tab can be closed." });
+    expect(r.pid).not.toBe(pid);
+    pid = r.pid!;
+    expect(await now()).toMatchObject({ pid, hosted: true, activity: { kind: "idle" } });
+    expect(file()).toMatchObject({ pid, status: "idle" });
+    await close(pid);
+  }, 30_000);
 });

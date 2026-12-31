@@ -10,7 +10,7 @@ export interface StatusFile {
   statusUpdatedAt: number | null;
   updatedAt: number | null;
   startedAt: number;
-  broken?: boolean; // the file is damaged and no longer updated, so its status is an old one
+  broken?: boolean; // the file is damaged and no longer updated: its status is left out, unless its screen shows "waiting"
   workStartedAt?: number; // when the process that runs the conversation started, when that is another one
   needs?: string | null; // what Claude Code itself says a background session needs from you
 }
@@ -29,6 +29,9 @@ export interface Reading {
 
 // Tools that never ask for permission, so they are never the call a prompt is about.
 const AUTO_TOOLS = new Set(["Read", "Grep", "Glob", "LS", "TodoWrite", "TaskCreate", "TaskUpdate", "ToolSearch", "BashOutput"]);
+
+// The calls that are a question to you by themselves, and what Claude Code's file says while one is open.
+const ASKS_YOU: Record<string, string> = { AskUserQuestion: "input needed", ExitPlanMode: "permission prompt" };
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -51,15 +54,23 @@ interface Now {
   status: string | null;
   since: number;
   agents: number; // helper agents that still run after the turn ended
+  waitingFor: string | null;
 }
 
 /** Pure: what the session does now. Its file says so, unless the conversation shows that the file fell behind. */
 export function statusNow(file: StatusFile, t: TranscriptState | null, now: number): Now {
   const since = file.statusUpdatedAt ?? file.updatedAt ?? file.startedAt;
-  const as = (status: string | null, at = since, agents = 0): Now => ({ status, since: at, agents });
+  const as = (status: string | null, at = since, agents = 0, waitingFor = file.waitingFor): Now => ({ status, since: at, agents, waitingFor });
   const ended = t?.turnEnd?.at ?? 0;
   const seen = Math.max(t?.workedAt ?? 0, t?.heardAt ?? 0); // the last sign of a turn that goes on
-  if (file.broken) return seen > ended ? as("busy", seen) : as("idle", ended || since);
+  if (file.broken && file.status !== "waiting") {
+    // Calls run one after another, so a question is on the screen once it is the oldest one without a result. It is gone
+    // from there when the process that asked it ended.
+    const oldest = t?.pending[0];
+    const asked = Date.parse(oldest?.at ?? "");
+    if (oldest && ASKS_YOU[oldest.name] && asked > (file.workStartedAt ?? file.startedAt)) return as("waiting", asked, 0, ASKS_YOU[oldest.name]);
+    return seen > ended ? as("busy", seen) : as("idle", ended || since);
+  }
   if (!t) return as(file.status);
   if (file.status === "busy" && ended > since && ended > seen && now - ended > SETTLED_MS) {
     // It stays "busy" while helper agents run, though the turn is over and the reply is there to read.
@@ -80,7 +91,7 @@ export function deriveActivity(
   ask: PermissionAsk | null = null,
   read: Reading = {},
 ): Activity {
-  const { status, since, agents } = statusNow(file, t, now);
+  const { status, since, agents, waitingFor } = statusNow(file, t, now);
   const pending = t && t.pending.length ? t.pending[t.pending.length - 1] : null;
   // The hook's record is the truth for a prompt on screen; the transcript only has calls already approved.
   const asked: ToolUse | null = ask && ask.at >= since - 5_000 ? { id: "hook", name: ask.toolName, input: ask.toolInput, at: null } : null;
@@ -93,7 +104,7 @@ export function deriveActivity(
     return { ...base, kind: "working", label: "Working", detail: doing, tool };
   }
   if (status === "waiting") {
-    const reason = (file.waitingFor ?? "").toLowerCase();
+    const reason = (waitingFor ?? "").toLowerCase();
     if (reason.includes("permission")) {
       const asking = asked ?? t?.pending.find((p) => !AUTO_TOOLS.has(p.name)) ?? pending;
       const tool = asking ? describeTool(asking.name, asking.input) : null;
@@ -109,7 +120,7 @@ export function deriveActivity(
       };
     }
     if (reason.includes("input")) {
-      const question = questionOf(asked?.name === "AskUserQuestion" ? asked : pending);
+      const question = questionOf(asked?.name === "AskUserQuestion" ? asked : (t?.pending.find((p) => p.name === "AskUserQuestion") ?? null));
       return {
         ...base,
         kind: "question",
@@ -118,7 +129,7 @@ export function deriveActivity(
         question,
       };
     }
-    return { ...base, kind: "waiting", label: "Waiting for you", detail: file.waitingFor ? capitalize(file.waitingFor) : null };
+    return { ...base, kind: "waiting", label: "Waiting for you", detail: waitingFor ? capitalize(waitingFor) : null };
   }
 
   const need = needOf(file, t, read);

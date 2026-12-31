@@ -119,6 +119,19 @@ describe("a session that goes on by itself is not idle", () => {
     expect(act(file("idle", 90 * MIN, broken), works).kind).toBe("working");
   });
 
+  it("hears an open question or plan, though its file is damaged", () => {
+    const old = (startedAt = NOW - 5 * HOUR) => file("busy", 90 * MIN, { broken: true, status: null, startedAt });
+    const ask = call("AskUserQuestion", { questions: [{ question: "May I push it?", options: [{ label: "Push" }, { label: "Hold" }] }] });
+    const asks = conversation([30, said("Fix it")], [21, call("Edit")], [20, ask], [20, result({}, "Edit")]);
+    expect(act(old(), asks)).toMatchObject({ kind: "question", since: NOW - 20 * MIN, question: { question: "May I push it?" } });
+    expect(act(old(), conversation([30, said("Plan it")], [20, call("ExitPlanMode")]))).toMatchObject({ kind: "approval", label: "Plan ready for review" });
+    // It comes on the screen when the calls before it are done, and is gone from there once its process ended.
+    expect(act(old(), conversation([30, said("Fix it")], [21, call("Bash")], [20, ask])).kind).toBe("working");
+    expect(act(old(NOW - 10 * MIN), asks).kind).toBe("working");
+    transcript.applyLines(asks, [line({ ...result({}, "AskUserQuestion"), timestamp: iso(NOW - MIN) })]);
+    expect(act(old(), asks).kind).toBe("working");
+  });
+
   it("shows a word of a newer Claude Code as busy, never as idle", () => {
     expect(act(file("compacting"), null)).toMatchObject({ kind: "background", label: "Compacting" });
   });
@@ -225,7 +238,7 @@ describe("session files", () => {
 
   it("reads a damaged file, and knows that its status is an old one", () => {
     expect(files.parseSessionFile(text({}), null)).toMatchObject({ pid: 7, status: "busy", broken: false });
-    expect(files.parseSessionFile(`${text({ name: "a } b" })}}`, null)).toMatchObject({ pid: 7, name: "a } b", broken: true });
+    expect(files.parseSessionFile(`${text({ name: "a } b", waitingFor: "input needed" })}}`, null)).toMatchObject({ pid: 7, name: "a } b", broken: true, status: null, waitingFor: null });
     expect(files.parseSessionFile(text({}).slice(0, 40), null)).toBeNull();
     expect(files.parseSessionFile("", null)).toBeNull();
   });
