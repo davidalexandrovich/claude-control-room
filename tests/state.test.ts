@@ -7,7 +7,7 @@ import { alertsFor } from "../shared/alerts.ts";
 import { gigabytes } from "../shared/format.ts";
 import { openTarget } from "../shared/ides.ts";
 import { phoneButton, restartRefusal } from "../shared/phone.ts";
-import { groupOf, lookOf, needsYou, sleepRefusal } from "../shared/state.ts";
+import { groupOf, lookOf, needsYou, sleepRefusal, switchRefusal } from "../shared/state.ts";
 import type { Activity, Session, Snapshot } from "../shared/types.ts";
 import type { StatusFile } from "../server/activity.ts";
 import type { JobState, SessionFile } from "../server/session-files.ts";
@@ -387,6 +387,24 @@ describe("alerts", () => {
 
   it("still tells of prompts", () => {
     expect(titles(s({ kind: "working" }), s({ kind: "approval" }), s({ kind: "working" }), s({ kind: "question" }))).toEqual(["attention: Checkout needs your approval", "attention: Checkout asked you a question"]);
+  });
+});
+
+describe("another Claude account", () => {
+  it("takes a session at rest that Control Room can start again, and one that sleeps", () => {
+    expect(switchRefusal(session())).toBeNull();
+    expect(switchRefusal(session({}, { kind: "inactive", askedYou: true }))).toBeNull();
+    expect(switchRefusal(session({ asleep: true, hosted: false, tmux: null }))).toBeNull();
+    for (const kind of ["working", "approval", "question", "waiting", "background"] as const) expect(switchRefusal(session({}, { kind }))).toMatch(/Wait until it is idle/);
+    expect(switchRefusal(session({ hosted: false, tmux: null, ide: "vscode" }))).toMatch(/Move it here/);
+  });
+
+  it("leaves alone what belongs to its account", () => {
+    expect(switchRefusal(session({ terminal: { command: null, screen: [] } }))).toMatch(/Only a Claude Code session/);
+    expect(switchRefusal(session({ served: true }))).toMatch(/claude\.ai/);
+    expect(switchRefusal(session({ asleep: true, jobId: "0a1b2c3d" }))).toMatch(/background/);
+    // Its threads message it by name, which works on one account only.
+    expect(switchRefusal(session({ folder: "Cart work", coordinates: "Cart work" }))).toMatch(/coordinates “Cart work”/);
   });
 });
 

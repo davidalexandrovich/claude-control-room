@@ -3,10 +3,12 @@ import { claudeCommand, isEffort, isMode, isModel, modeName, modelAlias, MODELS 
 import { leadRefusal } from "../shared/folders.ts";
 import { openTarget } from "../shared/ides.ts";
 import { restartRefusal } from "../shared/phone.ts";
+import { switchRefusal } from "../shared/state.ts";
 import type { AccountRef, ActionResult, ClosePlan, CloseRequest, Session, WorktreeReport } from "../shared/types.ts";
-import { accountByDir, homeDir } from "./homes.ts";
+import { accountByDir, copyConversation, homeDir } from "./homes.ts";
 import { chromeArgs, chromeProfiles, profileOf } from "./chrome.ts";
-import { currentAccount } from "./account.ts";
+import { currentAccount, readAccount } from "./account.ts";
+import { addSleeper, sleeperOf } from "./asleep.ts";
 import { endClaim, forgetClaims, repoClaims } from "./claims.ts";
 import { accountFolder, folderSetting, settings } from "./config.ts";
 import { connectionsFollow } from "./connections.ts";
@@ -754,6 +756,44 @@ export async function moveSession(monitor: Monitor, pid: number): Promise<Starte
   } finally {
     moving.delete(pid);
   }
+}
+
+/**
+ * Continues a session on another Claude account, as when one account is out of usage. Claude Code keeps an account's
+ * conversations in its config folder, so the conversation is copied to the other account's, and the session starts again
+ * there with `claude --resume`. It sleeps in between, so its tile, name and project stay. `raw` is the config folder of an
+ * account in Settings, or "" for the usual one.
+ */
+export async function switchAccount(monitor: Monitor, pid: number, raw: unknown): Promise<Started> {
+  const s = find(monitor, pid);
+  if (!s) return { ok: false, message: "That session is gone." };
+  const to = raw === "" ? null : accountByDir(raw);
+  if (raw !== "" && !to) return { ok: false, message: "That account is not in Settings any more." };
+  const label = to?.label ?? settings().defaultAccountLabel;
+  if ((s.account?.dir ?? null) === (to?.dir ?? null)) return { ok: true, message: `It runs on ${label} already.` };
+  const refused = switchRefusal(s);
+  if (refused) return { ok: false, message: refused };
+  const transcript = await findTranscript(s.sessionId, monitor.files.get(pid)?.cwd ?? s.cwd, s.account, true);
+  if (!transcript) return { ok: false, message: `It has no conversation yet. Start a new session on ${label} instead.` };
+  if (!(await readAccount(to)).loggedIn) return { ok: false, message: `Sign in to ${label} first, in Settings → Claude accounts.` };
+  if (!s.asleep) {
+    const slept = await sleepSession(monitor, pid);
+    if (!slept.ok) return slept;
+  }
+  const asleep = monitor.snapshot?.sessions.find((x) => x.sessionId === s.sessionId);
+  const as = sleeperOf(s.sessionId);
+  if (!asleep?.asleep || !as) return { ok: false, message: "That session is gone." };
+  try {
+    await copyConversation(transcript, s.sessionId, homeDir(s.account), homeDir(to));
+  } catch (err) {
+    return { ok: false, message: `Its conversation was not copied to ${label}, so it stays where it is, asleep: ${(err as Error).message}`, pid: asleep.pid };
+  }
+  await addSleeper(s.sessionId, { ...as, account: to?.dir ?? null });
+  await monitor.fresh();
+  if (s.asleep) return { ok: true, message: `“${s.name}” is on ${label} now, and wakes up there.` };
+  const woken = await wakeSession(monitor, asleep.pid);
+  if (!woken.ok) return { ...woken, message: `It is on ${label} now, but did not wake up: ${woken.message}`, pid: asleep.pid };
+  return { ...woken, message: `“${s.name}” continues on ${label}.` };
 }
 
 /** A link from a session or an account opens in the Chrome profile signed in to that account's email, as its sessions' do. */

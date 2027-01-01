@@ -47,9 +47,9 @@ import { act, closeName, openInIde, openSession, opensHere, setCoordinator, setS
 import { FolderPicker, useGone, walkMenu } from "./Folders.tsx";
 import { NameEditor, openUrl } from "./Monitor.tsx";
 import { StateMark } from "./Primitives.tsx";
-import { blocked, type What } from "./Tuning.tsx";
+import { blocked, tune, useAccountChoices, type What } from "./Tuning.tsx";
 
-const TUNES: { what: What; label: string; choices: Choice[] }[] = [
+const SETTINGS: { what: What; label: string; choices: Choice[] }[] = [
   { what: "model", label: "Model", choices: MODELS },
   { what: "effort", label: "Effort", choices: EFFORTS },
   { what: "mode", label: "Mode", choices: MODES },
@@ -85,19 +85,24 @@ function Item(props: { icon: ReactNode; label: string; keys?: KeyId; meta?: stri
   );
 }
 
-/** Each choice is one click, so model, effort and mode can all change before the menu closes. */
+/**
+ * Each choice is one click, so model, effort and mode can all change before the menu closes. With more than one Claude
+ * account, the last row continues the session on another one.
+ */
 function TuneRows({ s }: { s: Session }) {
-  const busy = useStore((st) => TUNES.find((t) => st.busy[`${s.pid}:${t.what}`])?.what ?? null);
-  const current: Record<What, string | null> = { model: modelAlias(s.modelId), effort: s.effort, mode: s.mode === "default" ? "manual" : s.mode };
+  const accounts = useAccountChoices();
+  const tunes = accounts.length ? [...SETTINGS, { what: "account" as const, label: "Account", choices: accounts }] : SETTINGS;
+  const busy = useStore((st) => tunes.find((t) => st.busy[`${s.pid}:${t.what}`])?.what ?? null);
+  const current: Record<What, string | null> = { model: modelAlias(s.modelId), effort: s.effort, mode: s.mode === "default" ? "manual" : s.mode, account: s.account?.dir ?? "" };
   // A reason that holds back only some rows names them.
   const reasons = new Map<string, string[]>();
-  for (const t of TUNES) {
+  for (const t of tunes) {
     const why = blocked(s, t.what);
     if (why) reasons.set(why, [...(reasons.get(why) ?? []), t.label.toLowerCase()]);
   }
   return (
     <>
-      {TUNES.map((t) => (
+      {tunes.map((t) => (
         <div key={t.what} className="ctx-tune" role="radiogroup" aria-label={t.label}>
           <span className="ctx-tune-label">{t.label}</span>
           <div className="ctx-pills">
@@ -111,7 +116,7 @@ function TuneRows({ s }: { s: Session }) {
                 title={c.hint || undefined}
                 // One change at a time: each types into the same terminal.
                 disabled={!!busy || !!blocked(s, t.what)}
-                onClick={() => c.id !== current[t.what] && void act(`${s.pid}:${t.what}`, `/api/sessions/${s.pid}/${t.what}`, { [t.what]: c.id })}
+                onClick={() => c.id !== current[t.what] && tune(s, t.what, c.id)}
               >
                 {c.label}
               </button>
@@ -124,7 +129,7 @@ function TuneRows({ s }: { s: Session }) {
       ) : (
         [...reasons].map(([why, rows]) => (
           <div key={why} className="ctx-note">
-            {rows.length < TUNES.length ? `${rows.join(" and ")[0].toUpperCase()}${rows.join(" and ").slice(1)}: ` : ""}
+            {rows.length < tunes.length ? `${rows.join(" and ")[0].toUpperCase()}${rows.join(" and ").slice(1)}: ` : ""}
             {why}
           </div>
         ))

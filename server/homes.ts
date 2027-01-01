@@ -1,6 +1,8 @@
 // Claude Code keeps a login, its sessions, its conversations and its settings in one config folder: ~/.claude, or the
 // folder CLAUDE_CONFIG_DIR names. Each folder added in Settings is another account, and Control Room reads them all.
-import { join, sep } from "node:path";
+import { existsSync } from "node:fs";
+import { cp } from "node:fs/promises";
+import { join, relative, sep } from "node:path";
 import type { AccountRef } from "../shared/types.ts";
 import { settings } from "./config.ts";
 import { CLAUDE_DIR } from "./paths.ts";
@@ -30,6 +32,18 @@ export const settingsFile = (dir: string) => join(dir, "settings.json");
 export function homeOf(path: string, list = homes()): Home | null {
   const holders = list.filter((h) => path.startsWith(h.dir + sep));
   return holders.sort((a, b) => b.dir.length - a.dir.length)[0] ?? null;
+}
+
+/**
+ * Copies a conversation to another account's config folder, to the same place there, which is where that account's
+ * Claude Code looks for it: the conversation, what its subagents and long tool results left next to it, and the file
+ * versions /rewind goes back to. The account it comes from keeps its own copy, as it was.
+ */
+export async function copyConversation(transcript: string, sessionId: string, from: string, to: string): Promise<void> {
+  const file = relative(from, transcript);
+  for (const part of [file, file.replace(/\.jsonl$/, ""), join("file-history", sessionId)]) {
+    if (existsSync(join(from, part))) await cp(join(from, part), join(to, part), { recursive: true, force: true });
+  }
 }
 
 /** The environment a `claude` command runs in for this account. */

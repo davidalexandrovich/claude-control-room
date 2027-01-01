@@ -13,7 +13,7 @@ import { withPrompt } from "../shared/prompts.ts";
 import { withAgent } from "../shared/agents.ts";
 import type { ActionResult, Connection, Session, Settings, Snapshot, WorktreeReport } from "../shared/types.ts";
 import { phoneButton } from "../shared/phone.ts";
-import { sleepRefusal } from "../shared/state.ts";
+import { sleepRefusal, switchRefusal } from "../shared/state.ts";
 import { demoClosePlan, DEMO_DEFAULT_COUNT, demoMemory, demoSnapshot, demoWorktrees } from "./demo-data.ts";
 import { body, refusal, send, serveStatic } from "./http.ts";
 import { cleanName } from "./names.ts";
@@ -115,6 +115,16 @@ export async function startDemo(opts: { port?: number; sessions?: number } = {})
       }
       case "move":
         return { ok: false, message: "In the app, this continues the session in a console in Control Room." };
+      case "account": {
+        const dir = (await body<{ account?: unknown }>(req)).account;
+        const to = snap.otherAccounts.find((a) => a.dir === dir) ?? null;
+        if (dir !== "" && !to) return { ok: false, message: "That account is not in Settings any more." };
+        const why = switchRefusal(s);
+        if (why) return { ok: false, message: why };
+        update(pid, () => ({ account: to && { label: to.label, dir: to.dir } }));
+        const label = to?.label ?? snap.settings.defaultAccountLabel;
+        return { ok: true, message: s.asleep ? `“${s.name}” is on ${label} now, and wakes up there.` : `“${s.name}” continues on ${label}.` };
+      }
       case "place": {
         const b = await body<{ above?: unknown; below?: unknown }>(req);
         const keyOf = (other: unknown) => (typeof other === "number" && other !== pid ? (find(other)?.sortKey ?? null) : null);
@@ -193,7 +203,7 @@ export async function startDemo(opts: { port?: number; sessions?: number } = {})
     }
     if (req.method !== "POST") return send(res, 404, { ok: false, message: "Not found" });
 
-    m = /^\/api\/sessions\/(\d+)\/(approve|reject|answer|focus|ide|close|remote|rename|move|model|effort|mode|place|folder|coordinate|sleep|wake|dismiss)$/.exec(p);
+    m = /^\/api\/sessions\/(\d+)\/(approve|reject|answer|focus|ide|close|remote|rename|move|account|model|effort|mode|place|folder|coordinate|sleep|wake|dismiss)$/.exec(p);
     if (m) {
       const out = await sessionAction(Number(m[1]), m[2], req);
       return send(res, out ? 200 : 404, out ?? { ok: false, message: "Unknown action" });

@@ -11,7 +11,7 @@ import { act, api, closeName, consoleName, getState, openInIde, openSession, ope
 import { ProjectLabel } from "./Folders.tsx";
 import { AccountChip, AskCard, NameEditor, openUrl, PrChip, RemoteButton, RenameButton, ServedChip } from "./Monitor.tsx";
 import { Since, StateMark, useNow } from "./Primitives.tsx";
-import { TuneChips } from "./Tuning.tsx";
+import { AccountPick, TuneChips, useAccountChoices } from "./Tuning.tsx";
 import { dragFrom, keepSizes, setConsoleHeight, setDrawerWidth } from "../lib/resize.ts";
 
 // xterm.js is big; only a window that shows a console loads it.
@@ -211,6 +211,7 @@ export function SessionDetail({ s, variant }: { s: Session; variant: "drawer" | 
   useEffect(() => () => void (getState().consoleView === "max" && setState({ consoleView: "normal" })), []);
   const cantSleep = sleepRefusal(s);
   const sleeping = useStore((st) => !!st.busy[`${s.pid}:sleep`]);
+  const accounts = useAccountChoices();
   const where = s.asleep
     ? "Nothing now: it sleeps"
     : s.served
@@ -437,6 +438,13 @@ export function SessionDetail({ s, variant }: { s: Session; variant: "drawer" | 
               </span>
               {s.contextPercent !== null && <span className="muted"> · context {Math.round(s.contextPercent)}%</span>}
               {money(s.costUsd) && <span className="muted"> · {money(s.costUsd)}</span>}
+            </Row>
+          )}
+          {!s.terminal && !s.served && accounts.length > 0 && (
+            <Row label="Account">
+              <span className="tune-row">
+                <AccountPick s={s} choices={accounts} />
+              </span>
             </Row>
           )}
           <Row label="Started">

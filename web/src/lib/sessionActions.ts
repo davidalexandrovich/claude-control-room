@@ -1,8 +1,8 @@
 // What a session's menu items do, shared with their keys: a click and a key press do the same thing.
 import { claudeCommand, shellQuote } from "../../../shared/claude.ts";
 import { phoneButton } from "../../../shared/phone.ts";
-import type { Session } from "../../../shared/types.ts";
-import { act, api, getState, openInIde, openSession, setState, toast } from "../store.ts";
+import type { ActionResult, Session } from "../../../shared/types.ts";
+import { act, api, getState, openInIde, openSession, setState, showConsole, toast } from "../store.ts";
 import type { SessionKey } from "./keys.ts";
 import { native, popoutSession } from "./native.ts";
 
@@ -31,6 +31,16 @@ export function toPhone(s: Session): void {
 /** Ends its process to free the memory. Its tile and its conversation stay, and opening it wakes it. */
 export function putToSleep(s: Session): void {
   void act(`${s.pid}:sleep`, `/api/sessions/${s.pid}/sleep`);
+}
+
+/**
+ * Continues the session on another Claude account: "" is the usual one, else the account's config folder. It starts again
+ * there, so its console shows. One that sleeps stays asleep.
+ */
+export async function switchAccount(s: Session, account: string): Promise<void> {
+  const r = (await act(`${s.pid}:account`, `/api/sessions/${s.pid}/account`, { account })) as ActionResult & { pid?: number; note?: string };
+  if (r.note) toast(r.note, "error");
+  if (r.ok && r.pid) showConsole(r.pid);
 }
 
 /** Its last reply needs nothing from you: it leaves the Needs you list, until its next reply. */

@@ -277,6 +277,10 @@ The sign-in opens in your default browser, in a normal window. claude.ai may be 
 
 Each account can have a start folder, in **Settings → Claude accounts**, such as `~/code/work` for one and `~/code/side` for the other. New session opens in the folder of the account it starts on. It switches folders when you pick another account, unless you already picked a folder yourself. **Terminal** opens in it too, while you are on that account's tab. Without one, New session offers the last folder you used and Terminal uses **Settings → Start terminals in**.
 
+A session can change accounts while you work in it, as when one account runs out of usage. Right-click it and pick the account under **Account**, or click the account in its details. It starts again on that account and continues the same conversation, with its name, project, model and mode. It changes once it is idle, so no turn is cut off. One that sleeps stays asleep and wakes up on the new account.
+Control Room copies the conversation to the new account's config folder, where its Claude Code looks for it. The first account keeps its copy as it was. The new account reads the whole conversation with its first reply, which counts against its usage.
+A session in another terminal moves here first (**Move here**). A session in the background, one that claude.ai started, and a project's coordinator stay on their account.
+
 A session on another account has its name in pink on the tile, in Focus and in its details.
 To see one account's sessions, pick it next to the filters above the wall, or click its count in the Sessions card. **Default** is every session that is not on another account.
 Sessions you start yourself show up too: `CLAUDE_CONFIG_DIR=~/.claude-personal claude`.
@@ -494,6 +498,7 @@ Then run **Developer: Restart Extension Host** in VS Code. Your terminals keep r
 | Start a session and type to it | Click **New session**, pick a folder, click **Start session**. Type in its console. |
 | Reuse a prompt you type often | Save it with **Save as prompt** in **New session**. Then click its chip there, pick it from the speech-bubble button on a console's bar, or copy it from **Prompts** at the top. |
 | Use a second Claude account | Add it in **Settings → Claude accounts** and sign in. Then pick it under **Account** in **New session**. |
+| Continue a session on another Claude account | Right-click it and pick the account under **Account**, once it is idle. Or click the account in its details. |
 | Open a terminal | Click **Terminal** at the top, or press `T`. A shell starts in the [start folder](#two-claude-accounts) of the account whose tab you are on, else in the folder from **Settings → Start terminals in**, on a green tile with its screen. Click the tile to type in it. It keeps running when the app quits. With zsh, each command goes to your history as it runs, so `⌃R` finds it in every terminal. A terminal gets your own editor and keys, even when Control Room was started from a Claude Code session. |
 | See the changes of a session started here | Click **Open in …** in its details, or right-click it. Its folder opens in the IDE from Settings. |
 | Stop using a terminal for a session | Open its details and click **Move here**, once it is idle. |

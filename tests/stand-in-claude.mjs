@@ -1,19 +1,26 @@
 // Stands in for Claude Code in live.test.ts. It draws a prompt box, keeps a session file as Claude Code does, and knows
 // /rename, /remote-control, --name, --resume, and Ctrl+S, which sets the typed words aside. Anything else typed into it
 // is a message, and lands in to-claude.log. The message "ask me" makes it ask for permission, and "ask me what" a question;
-// answers.log has the answer. "work" keeps it busy until "stop". "break" damages its session file.
+// answers.log has the answer. "work" keeps it busy until "stop". "break" damages its session file. Its files are in the
+// config folder CLAUDE_CONFIG_DIR names, as another account's are, and an account is signed in once that folder has a file
+// signed-in.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const { HOME, TMUX_PANE } = process.env;
-if (!TMUX_PANE) process.exit(1); // the app asks `claude auth status` and the like: no answer
+const config = process.env.CLAUDE_CONFIG_DIR ?? join(HOME, ".claude");
 const args = process.argv.slice(2);
+if (args[0] === "auth" && existsSync(join(config, "signed-in"))) {
+  console.log(JSON.stringify({ loggedIn: true }));
+  process.exit(0);
+}
+if (!TMUX_PANE) process.exit(1); // the app asks `claude auth status` and the like: no answer
 const option = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : null);
 appendFileSync(join(HOME, "started.log"), `${JSON.stringify(args)}\n`);
 
-const dir = join(HOME, ".claude", "sessions");
+const dir = join(config, "sessions");
 const path = join(dir, `${process.pid}.json`);
 mkdirSync(dir, { recursive: true });
 const tmux = execFileSync("tmux", ["display-message", "-p", "-t", TMUX_PANE, "#{session_name}:#{window_id}.#{pane_id}"], { encoding: "utf8" }).trim();
@@ -35,7 +42,7 @@ const save = () => damaged || writeFileSync(path, JSON.stringify(file));
 // Your phone, as Claude Code 2.1.358 treats it. The file account says who is signed in, and phone.json is what claude.ai
 // shows: a name for each session there. A conversation that another account had there is held back from then on: only the
 // name the process starts with gets there, as --remote-control=<name>, and no /rename.
-const conversation = join(HOME, ".claude", "projects", file.cwd.replace(/[^a-zA-Z0-9]/g, "-"), `${file.sessionId}.jsonl`);
+const conversation = join(config, "projects", file.cwd.replace(/[^a-zA-Z0-9]/g, "-"), `${file.sessionId}.jsonl`);
 const text = (p, or) => (existsSync(p) ? readFileSync(p, "utf8") : or);
 const account = () => text(join(HOME, "account"), "one").trim();
 const shown = () => JSON.parse(text(join(HOME, "phone.json"), "{}"));
