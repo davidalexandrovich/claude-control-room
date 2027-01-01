@@ -20,6 +20,7 @@ import {
   dismissNeed,
   focusSession,
   moveSession,
+  switchAccount,
   newSession,
   openFolder,
   openFolderInIde,
@@ -84,7 +85,7 @@ async function cleanOldTaps(): Promise<void> {
 }
 
 // Actions that count as using a session, so it moves to the front of the list. Closing and renaming do not.
-const USED_BY = new Set(["approve", "reject", "answer", "focus", "remote", "move", "wake", "model", "effort", "mode"]);
+const USED_BY = new Set(["approve", "reject", "answer", "focus", "remote", "move", "wake", "model", "effort", "mode", "account"]);
 // What a terminal can do; the rest would type Claude Code's keys and commands into a shell.
 const FOR_TERMINALS = new Set(["focus", "ide", "close", "rename", "place", "folder"]);
 // What a session that claude.ai started can do here. The rest goes through a session's terminal, and it has none.
@@ -139,6 +140,8 @@ export async function startServer(opts: { port?: number; dev?: boolean; installU
         return renameSession(monitor, pid, (await body<{ name?: unknown }>(req)).name);
       case "move":
         return moveSession(monitor, pid);
+      case "account":
+        return switchAccount(monitor, pid, (await body<{ account?: unknown }>(req)).account);
       case "model":
         return setModel(monitor, pid, (await body<{ model?: unknown }>(req)).model);
       case "effort":
@@ -271,7 +274,7 @@ export async function startServer(opts: { port?: number; dev?: boolean; installU
       if (used) noteUsed(used.sessionId);
       return send(res, 200, { ok, message: ok ? "Sent" : "That console is closed." });
     }
-    m = /^\/api\/sessions\/(\d+)\/(approve|reject|answer|focus|ide|close|remote|rename|move|model|effort|mode|place|folder|coordinate|sleep|wake|dismiss)$/.exec(p);
+    m = /^\/api\/sessions\/(\d+)\/(approve|reject|answer|focus|ide|close|remote|rename|move|account|model|effort|mode|place|folder|coordinate|sleep|wake|dismiss)$/.exec(p);
     if (m) {
       const sessionId = monitor.snapshot?.sessions.find((s) => s.pid === Number(m![1]))?.sessionId;
       const out = await sessionAction(Number(m[1]), m[2], req);

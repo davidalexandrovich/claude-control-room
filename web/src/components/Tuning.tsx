@@ -1,15 +1,33 @@
-// A session's model, effort and permission mode, each a chip that opens a short menu to change it.
+// A session's model, effort, permission mode and Claude account, each a chip that opens a short menu to change it.
 import { Check, ChevronDown } from "lucide-react";
 import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { type Choice, EFFORTS, MODELS, MODES, modeName, modelAlias } from "../../../shared/claude.ts";
+import { switchRefusal } from "../../../shared/state.ts";
 import type { Session } from "../../../shared/types.ts";
+import { switchAccount } from "../lib/sessionActions.ts";
 import { act, useStore } from "../store.ts";
 
-export type What = "model" | "effort" | "mode";
+export type What = "model" | "effort" | "mode" | "account";
+
+/** Changes it: the account through its own action, which starts the session again. */
+export function tune(s: Session, what: What, id: string): void {
+  if (what === "account") void switchAccount(s, id);
+  else void act(`${s.pid}:${what}`, `/api/sessions/${s.pid}/${what}`, { [what]: id });
+}
+
+/** The Claude accounts a session can run on, the usual one first, as ""; none while there is only one. */
+export function useAccountChoices(): Choice[] {
+  const usual = useStore((st) => st.snapshot?.settings.defaultAccountLabel ?? "Default");
+  const email = useStore((st) => st.snapshot?.account.email ?? null);
+  const others = useStore((st) => st.snapshot?.otherAccounts);
+  if (!others?.length) return [];
+  return [{ id: "", label: usual, hint: email ?? "" }, ...others.map((a) => ({ id: a.dir, label: a.label, hint: a.email ?? "" }))];
+}
 
 /** Why `what` can't change from here right now, or null. The server checks again; this says it before you pick. */
 export function blocked(s: Session, what: What): string | null {
+  if (what === "account") return switchRefusal(s);
   if (s.asleep) return "It sleeps. Wake it first.";
   if (s.served) return "It was started on claude.ai. Change this there.";
   if (s.jobId && !s.tmux && !s.vscodeLinked) return "It runs in the background. Open its console first.";
@@ -78,7 +96,7 @@ function Picker(props: { s: Session; what: What; title: string; tip: string; lab
   const close = () => setAnchor(null);
   const pick = (id: string) => {
     close();
-    if (id !== props.current) void act(`${s.pid}:${what}`, `/api/sessions/${s.pid}/${what}`, { [what]: id });
+    if (id !== props.current) tune(s, what, id);
   };
   return (
     <>
@@ -113,6 +131,13 @@ function Picker(props: { s: Session; what: What; title: string; tip: string; lab
       )}
     </>
   );
+}
+
+/** The Claude account it runs on. Picking another continues the same conversation there. */
+export function AccountPick({ s, choices }: { s: Session; choices: Choice[] }) {
+  const current = s.account?.dir ?? "";
+  const label = choices.find((c) => c.id === current)?.label ?? s.account?.label ?? "—";
+  return <Picker s={s} what="account" title="Claude account" tip="Claude account: click to continue this session on another one" label={label} current={current} choices={choices} />;
 }
 
 /** Model, effort and mode, in the order a card's footer shows them. */

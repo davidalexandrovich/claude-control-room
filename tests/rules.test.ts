@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { deriveActivity, type StatusFile } from "../server/activity.ts";
 import { accountDir, cleanAccounts, cleanSettings, folderSetting } from "../server/config.ts";
-import { homeOf, homes } from "../server/homes.ts";
+import { copyConversation, homeOf, homes } from "../server/homes.ts";
 import { gitInfo, parseRemote, parseShortstat, workingGit } from "../server/git.ts";
 import { chosenIde, ideOf, openInIde } from "../server/ide.ts";
 import { cleanName, MAX_NAME, pickName, tabName, type NameParts } from "../server/names.ts";
@@ -848,6 +848,29 @@ describe("Open in", () => {
 
 describe("other Claude accounts", () => {
   const home = homedir();
+
+  it("copies a conversation to another account, with what lies next to it, and leaves the first one's copy", async () => {
+    const [from, to] = [realpathSync(mkdtempSync(join(tmpdir(), "cr-from-"))), realpathSync(mkdtempSync(join(tmpdir(), "cr-to-")))];
+    const id = "0a1b2c3d-0000-4000-8000-000000000000";
+    const write = (dir: string, path: string, text: string) => {
+      mkdirSync(join(dir, path, ".."), { recursive: true });
+      writeFileSync(join(dir, path), text);
+    };
+    write(from, `projects/-code-shop/${id}.jsonl`, "one\ntwo\n");
+    write(from, `projects/-code-shop/${id}/subagents/agent-a1.jsonl`, "sub\n");
+    write(from, `file-history/${id}/cart.ts@v1`, "before\n");
+    write(from, "projects/-code-shop/other.jsonl", "not this one\n");
+    // It ran there before: that copy ends where it left.
+    write(to, `projects/-code-shop/${id}.jsonl`, "one\n");
+    await copyConversation(join(from, `projects/-code-shop/${id}.jsonl`), id, from, to);
+    const text = (path: string) => readFileSync(join(to, path), "utf8");
+    expect(text(`projects/-code-shop/${id}.jsonl`)).toBe("one\ntwo\n");
+    expect(text(`projects/-code-shop/${id}/subagents/agent-a1.jsonl`)).toBe("sub\n");
+    expect(text(`file-history/${id}/cart.ts@v1`)).toBe("before\n");
+    expect(() => text("projects/-code-shop/other.jsonl")).toThrow();
+    expect(readFileSync(join(from, `projects/-code-shop/${id}.jsonl`), "utf8")).toBe("one\ntwo\n");
+    for (const dir of [from, to]) rmSync(dir, { recursive: true, force: true });
+  });
 
   it("takes an account's folder by its full path, but none that holds something else", () => {
     expect(accountDir("~/.claude-personal/")).toBe(join(home, ".claude-personal"));

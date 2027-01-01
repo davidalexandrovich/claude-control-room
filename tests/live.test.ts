@@ -16,6 +16,8 @@ process.env.HOME = home;
 process.env.SHELL = "/bin/zsh";
 process.env.CONTROL_ROOM_TMUX_SOCKET = SOCKET;
 delete process.env.CONTROL_ROOM_DIR;
+// Set when the tests start from a Claude Code session on another account: the stand-in would write into that account.
+delete process.env.CLAUDE_CONFIG_DIR;
 
 const TMUX = ["/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux"].find((p) => existsSync(p));
 const read = (name: string) => (existsSync(join(home, name)) ? readFileSync(join(home, name), "utf8").trim().split("\n") : []);
@@ -405,6 +407,46 @@ describe.skipIf(!TMUX)("a session from start to sleep and back", () => {
     pid = r.pid!;
     expect(await now()).toMatchObject({ pid, hosted: true, activity: { kind: "idle" } });
     expect(file()).toMatchObject({ pid, status: "idle" });
+    await close(pid);
+  }, 30_000);
+
+  it("continues on another Claude account with its conversation, and a sleeping one wakes up there", async () => {
+    const personal = join(home, ".claude-personal");
+    for (const dir of [personal, join(home, ".claude")]) {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "signed-in"), "");
+    }
+    await (await import("../server/config.ts")).saveSettings({ accounts: [{ label: "Personal", dir: personal }] });
+    pid = (await actions.newSession(monitor, { cwd: work })).pid!;
+    id = tile(pid).sessionId;
+    await names.saveName(id, "Cart");
+    expect(await actions.switchAccount(monitor, pid, personal)).toEqual({ ok: false, message: "It has no conversation yet. Start a new session on Personal instead." });
+    talk(id);
+    expect((await now()).name).toBe("Cart");
+    expect(await actions.switchAccount(monitor, pid, "/opt/claude-gone")).toEqual({ ok: false, message: "That account is not in Settings any more." });
+    expect(await actions.switchAccount(monitor, pid, "")).toEqual({ ok: true, message: "It runs on Default already." });
+
+    const r = await actions.switchAccount(monitor, pid, personal);
+    expect(r).toMatchObject({ ok: true, message: "“Cart” continues on Personal." });
+    expect(r.pid).not.toBe(pid);
+    pid = r.pid!;
+    const there = join(personal, "projects", work.replace(/[^a-zA-Z0-9]/g, "-"), `${id}.jsonl`);
+    expect(await now()).toMatchObject({ pid, name: "Cart", asleep: false, hosted: true, account: { label: "Personal", dir: personal }, transcriptPath: there });
+    expect(existsSync(join(personal, "sessions", `${pid}.json`))).toBe(true);
+    expect(JSON.parse(read("started.log").at(-1)!).slice(-2)).toEqual(["--resume", id]);
+    // What it goes on to say is read from the account it runs on now, not from the copy the first one keeps.
+    appendFileSync(there, `${JSON.stringify({ type: "assistant", message: { stop_reason: "end_turn", content: [{ type: "text", text: "It is pushed now." }] }, timestamp: new Date().toISOString() })}\n`);
+    expect((await now()).chat.at(-1)).toMatchObject({ role: "assistant", text: "It is pushed now." });
+
+    await sleeping.sleepSession(monitor, pid);
+    const asleep = (await now()).pid;
+    const count = read("started.log").length;
+    expect(await actions.switchAccount(monitor, asleep, "")).toEqual({ ok: true, message: "“Cart” is on Default now, and wakes up there." });
+    expect(await now()).toMatchObject({ asleep: true, account: null });
+    expect(read("started.log")).toHaveLength(count);
+    pid = (await sleeping.wakeSession(monitor, asleep)).pid!;
+    expect(await now()).toMatchObject({ pid, asleep: false, account: null, chat: [{ text: "Fix the cart" }, { text: "It is fixed. Should I push it?" }, { text: "It is pushed now." }] });
+    expect(existsSync(join(home, ".claude", "sessions", `${pid}.json`))).toBe(true);
     await close(pid);
   }, 30_000);
 });

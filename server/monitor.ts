@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import type { IdeId } from "../shared/ides.ts";
 import type { AccountRef, Activity, ChatLine, OtherAccount, Session, Snapshot, StatusKind, Summary } from "../shared/types.ts";
 import { currentAccount } from "./account.ts";
@@ -53,9 +53,11 @@ const transcriptPaths = new Map<string, { path: string | null; at: number }>();
  * or at once with `fresh`.
  */
 export async function findTranscript(sessionId: string, cwd: string, account: AccountRef | null, fresh = false): Promise<string | null> {
-  const hit = transcriptPaths.get(sessionId);
-  if (hit?.path && existsSync(hit.path)) return hit.path;
   const projects = projectsDir(homeDir(account));
+  // One found in another account's folder is the copy the session left there when it changed accounts.
+  const known = transcriptPaths.get(sessionId);
+  const hit = known?.path && !known.path.startsWith(projects + sep) ? undefined : known;
+  if (hit?.path && existsSync(hit.path)) return hit.path;
   const direct = join(projects, encodeProjectDir(cwd), `${sessionId}.jsonl`);
   let found: string | null = existsSync(direct) ? direct : null;
   if (!found) {
@@ -364,7 +366,9 @@ export class Monitor {
     const cfg = settings();
     const proc = procs.get(f.pid);
     const tap = await readTap(f.sessionId);
-    const path = (tap?.transcriptPath && existsSync(tap.transcriptPath) ? tap.transcriptPath : null) ?? (await findTranscript(f.sessionId, f.cwd, f.account));
+    // The status line's note of it is from before, when the session changed accounts and has not drawn one since.
+    const noted = tap?.transcriptPath?.startsWith(projectsDir(homeDir(f.account)) + sep) && existsSync(tap.transcriptPath) ? tap.transcriptPath : null;
+    const path = noted ?? (await findTranscript(f.sessionId, f.cwd, f.account));
     const t = path ? await readTranscript(path) : null;
     if (t) this.transcripts.set(f.pid, t);
     const cwd = tap?.cwd ?? t?.cwd ?? f.cwd;
